@@ -121,7 +121,7 @@ internal fun PagesOverview(desk: InkDesk, night: Boolean, modifier: Modifier = M
                 val size = grid.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: IntSize(300, 420)
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 Box(Modifier.offset { (drag.at - drag.hold).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }.width(with(density) { size.width.toDp() })) {
-                    PageThumb(desk, drag.from, night, Modifier.shadow(16.dp, RoundedCornerShape(5.dp)))
+                    PageThumb(desk, drag.from, night, Modifier.shadow(16.dp, RoundedCornerShape(5.dp)).border(2.dp, c.accent, RoundedCornerShape(5.dp)))
                 }
                 // Holding a page at the edge brings up what is beyond it.
                 LaunchedEffect(Unit) {
@@ -139,7 +139,8 @@ internal fun PagesOverview(desk: InkDesk, night: Boolean, modifier: Modifier = M
 
 private data class PageDrag(val from: Int, val hold: Offset, val at: Offset)
 
-private fun LazyGridState.boxes() = layoutInfo.visibleItemsInfo.map { it.index to Rect(Offset(it.offset.x.toFloat(), it.offset.y.toFloat() + layoutInfo.beforeContentPadding),
+/** Places in the grid are counted from inside its padding, which is the same on every side. */
+private fun LazyGridState.boxes() = layoutInfo.visibleItemsInfo.map { it.index to Rect(Offset(it.offset.x.toFloat(), it.offset.y.toFloat()) + Offset(1f, 1f) * layoutInfo.beforeContentPadding.toFloat(),
     androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())) }
 
 private fun LazyGridState.pageAt(at: Offset): Pair<Int, Offset>? = boxes().firstOrNull { it.second.contains(at) }?.let { it.first to it.second.topLeft }

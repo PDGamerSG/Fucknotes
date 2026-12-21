@@ -257,13 +257,13 @@ private fun Footer(desk: InkDesk, modifier: Modifier) {
     val notice = ink.notice
     if (notice != null) {
         LaunchedEffect(notice) { delay(4_000); if (ink.notice == notice) ink.notice = null }
-        Text(notice, modifier.floating(CircleShape).padding(horizontal = 15.dp, vertical = 8.dp), color = c.text, style = MaterialTheme.typography.bodyMedium)
+        Text(notice, modifier.floating(CircleShape, 6.dp).padding(horizontal = 15.dp, vertical = 8.dp), color = c.text, style = MaterialTheme.typography.bodyMedium)
         return
     }
     if (!ink.state.notebook) return
     val page by remember(ink) { derivedStateOf { ink.camera.page + 1 } }
     val count = ink.state.pageCount
-    Row(modifier.floating(CircleShape), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.floating(CircleShape, 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (desk.panel == InkPanel.GO_TO) GoTo(desk, page, count)
         else Tip("Go to page") {
             Text("$page / $count", Modifier.button("Page $page of $count, go to page") { desk.toggle(InkPanel.GO_TO) }.padding(horizontal = 14.dp, vertical = 6.dp),

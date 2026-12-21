@@ -63,9 +63,10 @@ internal data class BarPlan(val slot: Float, val items: Set<BarItem>, val pens: 
             val gone = BarItem.entries - items.toSet()
             val pens = slots(choice)
             for (slot in listOf(SLOT, TIGHT)) if (width(slot, items.size, pens.size, false) <= width) return BarPlan(slot, items.toSet() + gone, pens)
-            // First the rare tools go behind "More", then all pens but the one in hand, then the rest.
-            for (count in items.size - 1 downTo 4) if (width(TIGHT, count, pens.size, true) <= width) return BarPlan(TIGHT, items.take(count).toSet(), pens)
-            for (count in items.size - 1 downTo 0) if (width(TIGHT, count, 1, true) <= width) return BarPlan(TIGHT, items.take(count).toSet(), listOf(choice.pen))
+            // First the rare tools go behind "More", then the pens that can be found in the tray, then the rest.
+            val few = pens.take(3).let { if (choice.pen in it) it else it.take(2) + choice.pen }
+            for ((shown, least) in listOf(pens to 5, few to 4, listOf(choice.pen) to 0))
+                for (count in items.size - 1 downTo least) if (width(TIGHT, count, shown.size, true) <= width) return BarPlan(TIGHT, items.take(count).toSet(), shown)
             return BarPlan(TIGHT, emptySet(), listOf(choice.pen))
         }
     }

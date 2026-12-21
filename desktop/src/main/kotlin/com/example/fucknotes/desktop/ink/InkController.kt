@@ -110,11 +110,11 @@ internal class InkController(
             InkTool.ERASER -> gesture = erased(Gesture.Erase(at, emptySet()), at)
             InkTool.LASSO -> gesture = Gesture.Loop(listOf(at), pointer.shift)
             InkTool.SHAPE -> if (writable(at)) gesture = Gesture.Draw(at, emptyList(), choice.preset.colorArgb, shapeSize)
-            InkTool.LASER -> gesture = Gesture.Glow(listOf(at))
+            InkTool.LASER -> gesture = Gesture.Glow(Hand(pointer, at, camera.density), listOf(at))
             InkTool.PAN -> Unit
             else -> if (writable(at)) {
                 val hand = Hand(pointer, at, camera.density)
-                gesture = Gesture.Write(hand, live(tool)).also { put(it, hand.next(pointer)) }
+                gesture = Gesture.Write(hand, live(tool)).also { put(it, hand.begin) }
             }
         }
         if (tool != InkTool.LASSO) unselect()
@@ -125,14 +125,18 @@ internal class InkController(
         when (val now = gesture) {
             null -> Unit
             is Gesture.Pan -> { camera.moveBy(pointer.at - now.last); now.last = pointer.at }
-            is Gesture.Write -> if (pointer.shift) ruled(now, at, pointer.at) else put(now, now.hand.next(pointer))
+            is Gesture.Write -> if (pointer.shift) ruled(now, at, pointer.at) else now.hand.next(pointer) { put(now, it) }
             is Gesture.Draw -> gesture = shaped(now, at, pointer.shift)
             is Gesture.Erase -> gesture = erased(now, at)
             is Gesture.Loop -> if ((at - now.points.last()).getDistance() * camera.scale >= 1.5f) gesture = Gesture.Loop(now.points + at, now.adding)
             is Gesture.Move -> gesture = Gesture.Move(now.from, at - now.from)
             is Gesture.Resize -> gesture = Gesture.Resize(now.picture, now.grip, now.from, now.start, resized(now, at, pointer.shift))
             is Gesture.CropEdge -> crop = cropped(now, at)
-            is Gesture.Glow -> if ((at - now.points.last()).getDistance() >= 0.75f) gesture = Gesture.Glow(now.points + at)
+            is Gesture.Glow -> {
+                val points = now.points.toMutableList()
+                now.hand.next(pointer) { place -> camera.toPage(place.at).let { if ((it - points.last()).getDistance() >= 0.75f) points.add(it) } }
+                if (points.size > now.points.size) gesture = Gesture.Glow(now.hand, points)
+            }
         }
     }
 
@@ -146,7 +150,7 @@ internal class InkController(
             return
         }
         if (now is Gesture.Write) {
-            if (!pointer.shift) put(now, now.hand.end(pointer))
+            if (!pointer.shift) now.hand.end(pointer) { put(now, it) }
             val stroke = now.stroke.finish()
             keeper.change(state.copy(strokes = state.strokes + stroke))
             gesture = null

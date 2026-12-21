@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,12 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.fucknotes.desktop.InkBatch
@@ -107,11 +103,6 @@ internal fun Swatches(colors: List<Int>, chosen: Int, shown: (Int) -> Color, onP
         for (argb in row) Swatch(shown(argb), argb == chosen, "Colour #%06x".format(argb and 0xffffff), 24.dp) { onPick(argb) }
     }
 }
-
-@Composable
-private fun Knob(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onDone: () -> Unit = {}, onChange: (Float) -> Unit) =
-    Slider(value, onChange, Modifier.height(30.dp).focusProperties { canFocus = false }.semantics { contentDescription = label },
-        valueRange = range, onValueChangeFinished = onDone)
 
 @Composable
 private fun TrayPanel(desk: InkDesk, night: Boolean) {

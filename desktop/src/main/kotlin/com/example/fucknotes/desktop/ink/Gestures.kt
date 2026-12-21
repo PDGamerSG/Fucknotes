@@ -6,6 +6,7 @@ import com.example.fucknotes.sync.MediaRef
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -32,12 +33,13 @@ internal sealed interface Gesture {
     class Move(val from: Offset, val by: Offset) : Gesture
     class Resize(val picture: MediaRef, val grip: Grip, val from: Offset, val start: Rect, val rect: Rect) : Gesture
     class CropEdge(val grip: Grip, val from: Offset, val start: Rect) : Gesture
-    class Glow(val points: List<Offset>) : Gesture
+    class Glow(val hand: Hand, val points: List<Offset>) : Gesture
 }
 
 /**
- * Turns what a hand does into places for the nib. A mouse reports whole pixels and no force, so its
- * path is evened out a little and it presses harder where it moves slowly, as a hand with a pen does.
+ * Turns what a hand does into places for the nib. A mouse reports whole pixels and no force, so
+ * its path is rounded a little, with places of its own between the reports, and it presses harder
+ * where it moves slowly, as a hand with a pen does.
  */
 internal class Hand(first: InkPointer, val start: Offset, private val density: Float) {
     private val startMillis = first.millis
@@ -45,22 +47,41 @@ internal class Hand(first: InkPointer, val start: Offset, private val density: F
     private var smooth = first.at
     private var speed = 0f
     private var force = SLOW
+    private var seconds = 0f
 
-    fun next(pointer: InkPointer): Place {
-        val seconds = (pointer.millis - startMillis) / 1000f
-        if (pointer.pressure != null) return Place(pointer.at, seconds, pointer.pressure.coerceIn(0f, 1f)).also { last = pointer }
-        val elapsed = (pointer.millis - last.millis).coerceAtLeast(1) / 1000f
-        val step = hypot(pointer.at.x - last.at.x, pointer.at.y - last.at.y) / density
-        val follow = 1 - exp(-elapsed / 0.045f)
-        speed += (step / elapsed - speed) * follow
-        force += (SLOW + (QUICK - SLOW) * (speed / FAST).coerceIn(0f, 1f) - force) * follow
-        smooth += (pointer.at - smooth) * (1 - exp(-elapsed / 0.006f))
+    val begin = Place(first.at, 0f, first.pressure ?: SLOW)
+
+    fun next(pointer: InkPointer, put: (Place) -> Unit) {
+        val now = (pointer.millis - startMillis) / 1000f
+        val elapsed = now - seconds
+        if (elapsed <= 0f) return
+        if (pointer.pressure != null) put(Place(pointer.at, now, pointer.pressure.coerceIn(0f, 1f))) else {
+            val step = hypot(pointer.at.x - last.at.x, pointer.at.y - last.at.y) / density
+            val steps = ceil(elapsed / STEP).toInt().coerceIn(1, 6)
+            val slice = elapsed / steps
+            for (i in 1..steps) {
+                speed += (step / elapsed - speed) * (1 - exp(-slice / 0.045f))
+                force += (SLOW + (QUICK - SLOW) * (speed / FAST).coerceIn(0f, 1f) - force) * (1 - exp(-slice / 0.045f))
+                val target = last.at + (pointer.at - last.at) * (i / steps.toFloat())
+                smooth += (target - smooth) * (1 - exp(-slice / ROUNDING))
+                put(Place(smooth, seconds + slice * i, force))
+            }
+        }
+        seconds = now
         last = pointer
-        return Place(smooth, seconds, force)
     }
 
     /** The nib ends exactly where the pointer was let go. */
-    fun end(pointer: InkPointer): Place = next(pointer).copy(at = pointer.at)
+    fun end(pointer: InkPointer, put: (Place) -> Unit) {
+        next(pointer, put)
+        if (pointer.pressure != null) return
+        for (i in 1..3) {
+            seconds += STEP
+            smooth += (pointer.at - smooth) * (1 - exp(-STEP / ROUNDING))
+            put(Place(smooth, seconds, force))
+        }
+        put(Place(pointer.at, seconds + STEP, force))
+    }
 
     data class Place(val at: Offset, val seconds: Float, val pressure: Float)
 
@@ -71,6 +92,9 @@ internal class Hand(first: InkPointer, val start: Offset, private val density: F
         const val EVEN = 0.84f
         /** Dp a second at which a line is at its thinnest. */
         private const val FAST = 1500f
+        /** Seconds between two places of a mouse's path, and how long the path takes to follow a turn. */
+        private const val STEP = 0.004f
+        private const val ROUNDING = 0.008f
     }
 }
 
