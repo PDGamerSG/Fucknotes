@@ -96,7 +96,7 @@ fun NoteRow(
         }
 
         Text(
-            relativeStamp(note.updatedAt),
+            noteCaption(note),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

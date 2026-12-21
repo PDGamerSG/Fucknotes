@@ -23,6 +23,8 @@ import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.export.NoteExporter
 import com.example.fucknotes.media.DocumentImporter
+import com.example.fucknotes.document.templates.DocumentTemplate
+import com.example.fucknotes.document.templates.DocumentTemplates
 import com.example.fucknotes.media.DocumentType
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.reminder.ReminderScheduler
@@ -339,7 +341,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val ids = selection.value.toList()
         if (ids.size < 2) return
         viewModelScope.launch {
-            repo.merge(ids)?.let(onMerged)
+            try { repo.merge(ids)?.let(onMerged) } catch (_: com.example.fucknotes.document.NewerDocument) {
+                _message.value = "One of these documents cannot be read by this version of the app, so nothing was merged"
+                return@launch
+            }
             ids.forEach(OpenTabs::forget)
             selection.value = emptySet()
         }
@@ -372,7 +377,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * A deck is converted to a PDF first and then takes the same path, so both arrive as pages
      * with editable ink above them. The kind is decided from the document's type and name.
      */
-    fun importDocument(uri: Uri, onCreated: (Long) -> Unit) = viewModelScope.launch {
+    /** A picked Word file that waits for the answer to how it should be opened. */
+    private val _wordFile = MutableStateFlow<Uri?>(null)
+    val wordFile: StateFlow<Uri?> = _wordFile
+
+    fun cancelImport() { _wordFile.value = null }
+
+    fun importWord(uri: Uri, asDocument: Boolean, onCreated: (Long) -> Unit) {
+        _wordFile.value = null
+        importDocument(uri, asDocument, onCreated)
+    }
+
+    fun createDocument(template: DocumentTemplate, onCreated: (Long) -> Unit) = viewModelScope.launch {
+        // A blank page is named by whoever writes on it; the others say what they are.
+        val title = if (template === DocumentTemplates.blank) "" else template.name
+        onCreated(ServiceLocator.documents(getApplication()).create(currentFolderId(), title, template.create()))
+    }
+
+    fun importDocument(uri: Uri, onCreated: (Long) -> Unit) = importDocument(uri, null, onCreated)
+
+    private fun importDocument(uri: Uri, asDocument: Boolean?, onCreated: (Long) -> Unit) = viewModelScope.launch {
         if (progress.value != null) return@launch
         val app = getApplication<Application>()
         val folder = currentFolderId()
@@ -383,7 +407,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // Some pickers omit both the MIME type and the extension. Preserve the PDF fallback.
             val kind = importer.detect(uri) ?: DocumentType.Kind.PDF
             label = kind.label.replaceFirstChar { it.uppercase() }
-            val id = importer.import(uri, kind, folder) { progress.value = it }
+            if (kind == DocumentType.Kind.DOCX && asDocument == null) {
+                _wordFile.value = uri
+                return@launch
+            }
+            val id = importer.import(uri, kind, folder, asDocument == true) { progress.value = it }
             onCreated(id)
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error

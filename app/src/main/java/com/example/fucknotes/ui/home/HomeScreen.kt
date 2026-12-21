@@ -41,6 +41,9 @@ import com.example.fucknotes.data.model.LayoutMode
 import com.example.fucknotes.ui.components.ColorPickerDialog
 import com.example.fucknotes.ui.components.FolderPickerDialog
 import com.example.fucknotes.ui.components.TextPromptDialog
+import com.example.fucknotes.media.DocumentType
+import com.example.fucknotes.ui.document.ImportChoiceDialog
+import com.example.fucknotes.ui.document.NewDocumentDialog
 import com.example.fucknotes.ui.theme.brand
 import kotlinx.coroutines.launch
 
@@ -73,6 +76,8 @@ fun HomeScreen(
     var showMoveDialog by remember { mutableStateOf(false) }
     var showColorDialog by remember { mutableStateOf(false) }
     var showNewNotebook by remember { mutableStateOf(false) }
+    var showNewDocument by remember { mutableStateOf(false) }
+    val wordFile by viewModel.wordFile.collectAsStateWithLifecycle()
 
     val pickDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.importDocument(it, onOpenNote) }
@@ -127,8 +132,9 @@ fun HomeScreen(
     val onCreate: (CreateAction) -> Unit = { action ->
         when (action) {
             CreateAction.NEW_NOTEBOOK -> showNewNotebook = true
+            CreateAction.NEW_DOCUMENT -> showNewDocument = true
             CreateAction.IMPORT_PDF -> pickDocument.launch(arrayOf(CreateAction.MIME_PDF))
-            CreateAction.IMPORT_DOCX -> pickDocument.launch(arrayOf(CreateAction.MIME_DOCX))
+            CreateAction.IMPORT_DOCX -> pickDocument.launch(DocumentType.editableTypes)
             CreateAction.IMPORT_SLIDES -> pickDocument.launch(arrayOf(CreateAction.MIME_PPTX, CreateAction.MIME_PPT))
             CreateAction.IMPORT_IMAGE -> pickImageNote.launch(arrayOf("image/*"))
 
@@ -282,6 +288,17 @@ fun HomeScreen(
                 viewModel.createNotebook(draft, onOpenNote)
             },
         )
+    }
+
+    if (showNewDocument) {
+        NewDocumentDialog(onDismiss = { showNewDocument = false }) { template ->
+            showNewDocument = false
+            viewModel.createDocument(template, onOpenNote)
+        }
+    }
+
+    wordFile?.let { file ->
+        ImportChoiceDialog(onDismiss = viewModel::cancelImport) { asDocument -> viewModel.importWord(file, asDocument, onOpenNote) }
     }
 
     exportTarget?.let { target ->

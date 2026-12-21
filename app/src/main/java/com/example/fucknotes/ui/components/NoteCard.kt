@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Card
@@ -146,6 +147,7 @@ private fun badge(type: NoteType): ImageVector? = when (type) {
     NoteType.CHECKLIST -> Icons.Outlined.CheckBox
     NoteType.DRAWING -> Icons.Outlined.Brush
     NoteType.NOTEBOOK -> Icons.Outlined.MenuBook
+    NoteType.DOCUMENT -> Icons.Outlined.Description
     NoteType.TEXT -> null
 }
 
