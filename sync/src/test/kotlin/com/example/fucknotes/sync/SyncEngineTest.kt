@@ -20,10 +20,14 @@ class SyncEngineTest {
     private val drive = FakeDrive()
     @After fun stop() = drive.close()
 
-    private inner class Device(val name: String, account: String = "alice", canWrite: Boolean = true, val store: MemoryStore = MemoryStore()) {
-        val engine = SyncEngine(store, DriveRemote({ account }, drive.url), DeviceInfo("id-$name", name, "android"), canWrite,
+    private inner class Device(val name: String, val account: String = "alice", val canWrite: Boolean = true, val store: MemoryStore = MemoryStore()) {
+        var engine = start()
+            private set
+        private fun start() = SyncEngine(store, DriveRemote({ account }, drive.url), DeviceInfo("id-$name", name, "android"), canWrite,
             SyncEngine.Timing(pollMs = 60, quietMs = 30, maxWaitMs = 200, heartbeatMs = 100))
         suspend fun sync() = engine.syncOnce()
+        /** The app was closed and opened again. */
+        fun restart() { engine = start() }
     }
 
     private fun note(uid: String, title: String = uid, body: String = "", at: Long = 1) = NoteDoc(uid = uid, title = title, body = body, createdAt = 1, updatedAt = at)
@@ -133,7 +137,7 @@ class SyncEngineTest {
         assertEquals("1", b.store.note("n")!!.body)
     }
 
-    @Test fun `pictures travel once and land before the note`() = runBlocking {
+    @Test fun `pictures travel once`() = runBlocking {
         val a = Device("A"); val b = Device("B")
         val small = Random(1).nextBytes(2_000); val large = Random(2).nextBytes(5 * 1024 * 1024)
         fun ref(bytes: ByteArray, page: Int) = MediaRef(a.store.addMedia(bytes), "png", "IMAGE", pageIndex = page)
@@ -218,23 +222,46 @@ class SyncEngineTest {
             val devices = List(3) { Device("D$it", account = "fuzz$seed") }
             drive.feedLag = seed % 4 * 2
             val written = mutableSetOf<String>()
+            val pictures = mutableSetOf<String>()
+            val takenAway = mutableSetOf<String>()
             val deleted = mutableSetOf<String>()
             var clock = 10L
             repeat(12) { round ->
                 for (d in devices) repeat(random.nextInt(3)) {
                     val live = d.store.notes
                     val pick = live.randomOrNull(random)
-                    when (random.nextInt(8)) {
+                    when (random.nextInt(11)) {
                         0, 1 -> d.store.put(note("$seed-$round-${d.name}-$it", body = "new$round${d.name}$it;", at = ++clock)).also { _ -> written += "new$round${d.name}$it;" }
                         2, 3, 4 -> pick?.let { n -> val w = "w$round${d.name}$it;"; written += w; d.store.edit(n.uid) { copy(body = body + w, updatedAt = ++clock) } }
                         5 -> pick?.let { n -> d.store.edit(n.uid) { copy(position = clock, pinned = !pinned) } }
                         6 -> pick?.let { n -> d.store.edit(n.uid) { copy(archived = !archived, updatedAt = ++clock) } }
-                        7 -> pick?.takeIf { random.nextInt(3) == 0 }?.let { n -> deleted += n.body.split(';').map { "$it;" }; d.store.deleteForever(Kind.NOTE, n.uid) }
+                        7 -> pick?.takeIf { random.nextInt(3) == 0 }?.let { n ->
+                            deleted += n.body.split(';').map { "$it;" }; takenAway += n.media.map { it.sha256 }
+                            d.store.deleteForever(Kind.NOTE, n.uid)
+                        }
+                        8 -> pick?.let { n ->
+                            val refs = List(1 + random.nextInt(3)) { page -> MediaRef(d.store.addMedia(random.nextBytes(300)), "png", "IMAGE", pageIndex = page) }
+                            pictures += refs.map { it.sha256 }
+                            d.store.edit(n.uid) { copy(media = media + refs, updatedAt = ++clock) }
+                        }
+                        9 -> pick?.takeIf { it.media.isNotEmpty() }?.let { n ->
+                            val page = n.media.random(random); takenAway += page.sha256
+                            d.store.edit(n.uid) { copy(media = media - page, updatedAt = ++clock) }
+                        }
+                        // A file goes missing, on the devices with even seeds and in the account with odd ones.
+                        10 -> pick?.media?.randomOrNull(random)?.sha256?.let { sha ->
+                            if (seed % 2 == 1) { if (devices.any { it.store.media(sha) != null }) drive.lose("fuzz$seed", "blob.$sha") }
+                            else if (drive.files("fuzz$seed").any { it.name == "blob.$sha" }) d.store.loseMedia(sha)
+                        }
                     }
                 }
                 // Some rounds the server drops a request; the pass stops there and a later one repairs it.
                 val faulty = random.nextInt(3) == 0
-                drive.failures.clear()
+                drive.failures.clear(); drive.cuts.clear()
+                // Now and then a download breaks off, or the network goes with some of the pictures here.
+                if (random.nextInt(3) == 0) drive.cuts += Regex("^blob")
+                drive.unreachable = false
+                drive.downloadsLeft = if (faulty && random.nextBoolean()) random.nextInt(4) else Int.MAX_VALUE
                 if (faulty) drive.failures += Regex(listOf("DELETE", "POST /upload", "GET /drive/v3/files/.", "changes")[random.nextInt(4)]) to 400
                 coroutineScope {
                     devices.filter { random.nextInt(4) != 0 }.map { d -> async(Dispatchers.Default) {
@@ -242,14 +269,20 @@ class SyncEngineTest {
                     } }.awaitAll()
                 }
             }
-            drive.failures.clear()
+            drive.failures.clear(); drive.cuts.clear()
+            drive.unreachable = false
+            drive.downloadsLeft = Int.MAX_VALUE
             drive.feedLag = 0
+            devices.forEach { it.restart() }
             repeat(4) { devices.forEach { it.sync() } }
             val first = devices[0].store.notes.associateBy { it.uid }.mapValues { it.value.hash() }
             devices.drop(1).forEach { assertEquals("seed $seed", first, it.store.notes.associateBy { n -> n.uid }.mapValues { n -> n.value.hash() }) }
             val present = devices[0].store.notes.joinToString("") { it.body }
             val lost = written.filter { it !in present && it !in deleted }
             assertTrue("seed $seed lost $lost", lost.isEmpty())
+            val named = devices[0].store.notes.flatMapTo(HashSet()) { n -> n.media.map { it.sha256 } }
+            assertEquals("seed $seed: only a user takes a picture away", emptySet<String>(), pictures - takenAway - named)
+            devices.forEach { d -> assertEquals("seed $seed: ${d.name} has every picture", emptyList<String>(), named.filter { d.store.media(it) == null }) }
             assertEquals("seed $seed: one file per note", devices[0].store.notes.size, drive.files("fuzz$seed").count { it.name.startsWith("note.") && !it.name.endsWith(".del") })
         }
     }

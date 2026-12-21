@@ -30,6 +30,9 @@ data class LocalItem(
 
 data class LocalDoc(val doc: Doc, val stamp: String)
 
+/** What was downloaded is not what its name says. */
+class WrongBytes(sha256: String) : IllegalStateException("The download of $sha256 failed its checksum")
+
 /** One device's notes, as the sync engine sees them. */
 interface LocalStore {
     /**
@@ -45,7 +48,8 @@ interface LocalStore {
      * Writes [doc] over the item (or adds it) and records [base] as synced, in one transaction.
      * Does nothing and returns false when the item's stamp is no longer [expectedStamp] (null: the
      * item must not exist) or it is busy, so an edit made meanwhile is never overwritten.
-     * Every blob the doc names is already in place. A folder uid that is unknown here means none.
+     * A blob the doc names may still be missing here. The item keeps the reference all the same, and
+     * [missingBlobs] lists it until it has come. A folder uid that is unknown here means none.
      * The user's `updatedAt` from the doc is kept.
      */
     suspend fun apply(doc: Doc, base: Base, expectedStamp: String?): Boolean
@@ -62,8 +66,20 @@ interface LocalStore {
     /** The bytes behind a [MediaRef] of a loaded note, or null when this device lacks them. */
     suspend fun blob(ref: MediaRef): File?
 
-    /** Takes over [file] (moves it) as the bytes of [ref]. */
-    suspend fun addBlob(ref: MediaRef, file: File)
+    /**
+     * The SHA-256 of every blob that a note here names and this device lacks, in the order they are
+     * wanted. That includes one that was here and got lost.
+     */
+    suspend fun missingBlobs(): List<String>
+
+    /** The SHA-256 of every blob that is here and that a note the account knows names. */
+    suspend fun syncedBlobs(): Set<String>
+
+    /**
+     * Takes over [file] (moves it) as the bytes of blob [sha256]. Throws [WrongBytes] when they are
+     * not, and drops the file when no note names the blob any more.
+     */
+    suspend fun addBlob(sha256: String, file: File)
 
     /** A folder for unfinished downloads, on the same volume as the media. */
     val tempDir: File

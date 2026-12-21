@@ -41,6 +41,8 @@ class MemoryStore : LocalStore {
     fun addMedia(bytes: ByteArray): String = synchronized(this) {
         sha256(bytes).also { sha -> blobs[sha] = File(tempDir, sha).apply { writeBytes(bytes) } }
     }
+    /** The file is gone although a note still names it, as after a bad disk. */
+    fun loseMedia(sha: String) = synchronized(this) { blobs.remove(sha)?.delete() }
     fun media(sha: String): ByteArray? = synchronized(this) { blobs[sha] }?.readBytes()
 
     private fun Row.stamp() = doc?.let { "v$version" }
@@ -61,7 +63,6 @@ class MemoryStore : LocalStore {
         return synchronized(this) {
             val key = (if (doc is NoteDoc) Kind.NOTE else Kind.FOLDER) to doc.uid
             if (rows[key]?.stamp() != expectedStamp || doc.uid in busy) return false
-            if (doc is NoteDoc) check(doc.media.all { it.sha256 in blobs }) { "applied before its media arrived" }
             rows[key] = Row(doc, ++versions, base).also { it.synced = it.stamp() }
             applied++
             true
@@ -79,9 +80,18 @@ class MemoryStore : LocalStore {
 
     override suspend fun forget(kind: Kind, uid: String) = synchronized(this) { rows.remove(kind to uid); Unit }
     override suspend fun blob(ref: MediaRef) = synchronized(this) { blobs[ref.sha256] }
-    override suspend fun addBlob(ref: MediaRef, file: File) = synchronized(this) {
-        val target = File(tempDir, ref.sha256); check(file.renameTo(target)); blobs[ref.sha256] = target
+    override suspend fun missingBlobs() = synchronized(this) { notes.flatMap { it.media }.map { it.sha256 }.distinct().filter { it !in blobs } }
+    override suspend fun syncedBlobs() = synchronized(this) {
+        rows.values.filter { it.base != null }.flatMap { (it.doc as? NoteDoc)?.media.orEmpty() }.mapTo(HashSet()) { it.sha256 }.apply { retainAll(blobs.keys) }
     }
-    override val tempDir: File = Files.createTempDirectory("sync-test").toFile().apply { deleteOnExit() }
+    override suspend fun addBlob(sha256: String, file: File) = synchronized(this) {
+        if (sha256(file.readBytes()) != sha256) throw WrongBytes(sha256)
+        val target = File(tempDir, sha256); check(file.renameTo(target)); blobs[sha256] = target
+    }
+    override val tempDir: File = object : File(Files.createTempDirectory("sync-test").toString()) {
+        override fun getUsableSpace() = space ?: super.getUsableSpace()
+    }.apply { deleteOnExit() }
+    /** Set to pretend how much room the disk has left. */
+    @Volatile var space: Long? = null
     override fun changes(): Flow<Unit> = edits
 }
