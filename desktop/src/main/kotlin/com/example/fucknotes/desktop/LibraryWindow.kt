@@ -372,7 +372,7 @@ private fun AccountArea(account: RemoteStore.Account, status: SyncStatus, device
         SyncStatus.Phase.IDLE -> (if (status.lastSyncAt > 0) "Up to date" else "Waiting to sync") to Color(0xff39906A)
         SyncStatus.Phase.SYNCING -> (if (status.total > 0) "Syncing ${status.done} / ${status.total}" else "Syncing notes…") to c.accent
         SyncStatus.Phase.OFFLINE -> "Offline · Copies available" to Color(0xffA77334)
-        SyncStatus.Phase.SIGN_IN -> "Google sign-in needed" to Color(0xffA77334)
+        SyncStatus.Phase.SIGN_IN -> RECONNECT_PROMPT to c.accent
         SyncStatus.Phase.ERROR -> status.message.ifBlank { "Couldn't sync notes" } to Color(0xffCE5768)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -380,10 +380,18 @@ private fun AccountArea(account: RemoteStore.Account, status: SyncStatus, device
             color = c.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (account.email.isNotBlank() && account.name != account.email) Text(account.email, color = c.muted,
             style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Spacer(Modifier.size(6.dp).background(dot, CircleShape))
-            Text(message, color = c.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2,
-                overflow = TextOverflow.Ellipsis)
+        if (status.phase == SyncStatus.Phase.SIGN_IN) {
+            Text(RECONNECT_PROMPT, color = c.muted, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { onReconnect?.invoke() }, enabled = onReconnect != null,
+                modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
+                Text("Sign in again", style = MaterialTheme.typography.labelLarge)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.size(6.dp).background(dot, CircleShape))
+                Text(message, color = c.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
         }
         Box {
             TextButton({ showDevices = true }, contentPadding = PaddingValues(horizontal = 2.dp),
@@ -394,10 +402,6 @@ private fun AccountArea(account: RemoteStore.Account, status: SyncStatus, device
             }
             DropdownMenu(showDevices, { showDevices = false }, modifier = Modifier.width(260.dp).heightIn(max = 390.dp),
                 containerColor = c.chrome) { DeviceList(devices, device) }
-        }
-        if (status.phase == SyncStatus.Phase.SIGN_IN && onReconnect != null) {
-            Text("Sign in again", Modifier.clickable(role = Role.Button, onClick = onReconnect).padding(vertical = 4.dp),
-                color = c.accent, style = MaterialTheme.typography.bodySmall)
         }
         if (onSignOut != null) Text("Sign out", Modifier.clickable(role = Role.Button, onClick = onSignOut)
             .padding(vertical = 4.dp), color = c.muted, style = MaterialTheme.typography.bodySmall)

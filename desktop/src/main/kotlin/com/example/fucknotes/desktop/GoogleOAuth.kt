@@ -45,11 +45,20 @@ internal data class GoogleToken(
     @SerialName("expires_in") val lifetime: Long = 3600,
 )
 
-internal class GoogleOAuth(private val client: GoogleClient) {
+internal const val RECONNECT_PROMPT = "Sign in again to keep syncing"
+
+@Serializable
+private data class GoogleTokenError(val error: String)
+
+internal class GoogleOAuth(
+    private val client: GoogleClient,
+    private val tokenEndpoint: URI = URI("https://oauth2.googleapis.com/token"),
+    private val launchBrowser: (URI) -> Unit = ::openBrowser,
+) {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
 
     /** Keep the callback on loopback and require both the state and the PKCE verifier for each attempt. */
-    suspend fun signIn(): GoogleToken {
+    suspend fun signIn(email: String? = null): GoogleToken {
         val state = randomCode()
         val verifier = randomCode()
         val challenge = Base64.getUrlEncoder().withoutPadding()
@@ -84,53 +93,67 @@ internal class GoogleOAuth(private val client: GoogleClient) {
         }
         try {
             val redirect = "http://127.0.0.1:${server.address.port}/oauth"
-            val query = form(
+            val parameters = listOf(
                 "client_id" to client.id, "response_type" to "code", "redirect_uri" to redirect,
                 "scope" to "https://www.googleapis.com/auth/drive.appdata", "state" to state,
                 "code_challenge" to challenge, "code_challenge_method" to "S256",
-                "access_type" to "offline", "prompt" to "consent select_account",
-            )
-            withContext(Dispatchers.IO) { openBrowser(URI("https://accounts.google.com/o/oauth2/v2/auth?$query")) }
+                "access_type" to "offline", "prompt" to (if (email == null) "consent select_account" else "consent"),
+            ) + listOfNotNull(email?.let { "login_hint" to it })
+            val query = form(*parameters.toTypedArray())
+            withContext(Dispatchers.IO) { launchBrowser(URI("https://accounts.google.com/o/oauth2/v2/auth?$query")) }
             val code = withTimeoutOrNull(180_000) { callback.await() }
                 ?: throw RemoteStore.SignInRequired("Google sign-in was canceled or timed out.")
-            return exchange("grant_type" to "authorization_code", "code" to code,
+            return exchange("authorization_code", "code" to code,
                 "redirect_uri" to redirect, "code_verifier" to verifier)
         } finally {
             server.stop(0)
         }
     }
 
-    suspend fun refresh(token: String): GoogleToken = exchange("grant_type" to "refresh_token", "refresh_token" to token)
+    suspend fun refresh(token: String): GoogleToken = exchange("refresh_token", "refresh_token" to token)
 
-    private suspend fun exchange(vararg fields: Pair<String, String>): GoogleToken {
-        val request = HttpRequest.newBuilder(URI("https://oauth2.googleapis.com/token"))
+    private suspend fun exchange(grantType: String, vararg fields: Pair<String, String>): GoogleToken {
+        val body = form("client_id" to client.id, "client_secret" to client.secret, "grant_type" to grantType, *fields)
+        val request = HttpRequest.newBuilder(tokenEndpoint)
             .timeout(Duration.ofSeconds(30)).header("Content-Type", "application/x-www-form-urlencoded")
-            .POST(HttpRequest.BodyPublishers.ofString(form("client_id" to client.id, "client_secret" to client.secret, *fields)))
+            .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
         val reply = runInterruptible(Dispatchers.IO) { http.send(request, HttpResponse.BodyHandlers.ofString()) }
         if (reply.statusCode() !in 200..299) {
-            if (reply.statusCode() in 400..401) throw RemoteStore.SignInRequired("Sign in to Google again.")
-            throw java.io.IOException("Google sign-in is temporarily unavailable.")
+            val error = runCatching { desktopJson.decodeFromString<GoogleTokenError>(reply.body()).error }.getOrNull()
+            if (grantType == "refresh_token" && error == "invalid_grant") {
+                throw RemoteStore.SignInRequired(RECONNECT_PROMPT)
+            }
+            throw java.io.IOException("Google couldn't complete this sign-in.")
         }
         return desktopJson.decodeFromString<GoogleToken>(reply.body())
     }
 }
 
 internal class GoogleTokens(
-    private val oauth: GoogleOAuth,
-    private var refresh: String,
+    private val refreshAccess: suspend (String) -> GoogleToken,
+    private var refresh: String?,
     initial: GoogleToken? = null,
+    private val saveRefresh: (String) -> Unit,
 ) : DriveRemote.Tokens {
     private val lock = Mutex()
     private var access = initial?.access.orEmpty()
     private var expires = initial?.let { System.currentTimeMillis() + it.lifetime * 1000 } ?: 0
-    var saveRefresh: (String) -> Unit = {}
 
     override suspend fun token(forceRefresh: Boolean): String = lock.withLock {
+        val current = refresh ?: throw RemoteStore.SignInRequired(RECONNECT_PROMPT)
         val now = System.currentTimeMillis()
         if (forceRefresh || now >= expires - 30_000L) {
-            val token = oauth.refresh(refresh)
-            token.refresh?.takeIf { it != refresh }?.let {
+            val token = try {
+                refreshAccess(current)
+            } catch (e: RemoteStore.SignInRequired) {
+                // Polling may continue while the owner reads their notes. Wait for consent before asking Google again.
+                refresh = null
+                access = ""
+                expires = 0
+                throw e
+            }
+            token.refresh?.takeIf { it != current }?.let {
                 withContext(Dispatchers.IO) { saveRefresh(it) }
                 refresh = it
             }
@@ -139,7 +162,19 @@ internal class GoogleTokens(
         }
         access
     }
+
+    /** Replace the credentials behind the existing Drive client after the account has been verified. */
+    suspend fun resume(grant: GoogleToken) = lock.withLock {
+        val replacement = requireRefresh(grant)
+        withContext(Dispatchers.IO) { saveRefresh(replacement) }
+        refresh = replacement
+        access = grant.access
+        expires = System.currentTimeMillis() + grant.lifetime * 1000
+    }
 }
+
+internal fun requireRefresh(grant: GoogleToken): String = grant.refresh?.takeIf { it.isNotBlank() }
+    ?: throw RemoteStore.SignInRequired("Google did not grant offline access. Try signing in again.")
 
 private val secureRandom = SecureRandom()
 

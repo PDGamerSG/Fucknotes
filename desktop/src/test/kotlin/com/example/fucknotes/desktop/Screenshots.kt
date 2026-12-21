@@ -27,15 +27,17 @@ fun main(args: Array<String>) {
         FolderDoc("studio", "Studio"))
     val day = 1_797_790_000_000L
     val device = DeviceInfo("desktop", "MacBook Air", "macos", lastSeenAt = System.currentTimeMillis())
-    for (note in notes) {
+    for ((name, note) in notes.map { it.uid to it } + ("reconnect" to notes.first())) {
+        val reconnect = name == "reconnect"
         renderComposeScene(1230, 810) {
             DesktopTheme(note.uid == "night") {
                 LibraryWindow(LibraryIndex(notes, folders), assets, RemoteStore.Account("alex@example.com", "Alex Morgan"),
-                    SyncStatus(lastSyncAt = day), listOf(device), device, initialNote = note.uid, onSignOut = {})
+                    SyncStatus(phase = if (reconnect) SyncStatus.Phase.SIGN_IN else SyncStatus.Phase.IDLE, lastSyncAt = day),
+                    listOf(device), device, initialNote = note.uid, onSignOut = {}, onReconnect = {})
             }
         }.use { image ->
             checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { png ->
-                Files.write(output.resolve("${note.uid}.png"), png.bytes)
+                Files.write(output.resolve("$name.png"), png.bytes)
             }
         }
     }

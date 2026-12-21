@@ -95,9 +95,15 @@ private fun DesktopConnection(sessions: DesktopSessions) {
         message = null
         scope.launch {
             try {
-                val session = sessions.signIn()
-                engineJob?.cancelAndJoin()
-                attach(session)
+                val session = active
+                if (session == null) {
+                    attach(sessions.signIn())
+                } else {
+                    sessions.reconnect(session)
+                    // Restart the same engine in case it stopped when the token expired.
+                    engineJob?.cancelAndJoin()
+                    attach(session)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteStore.SignInRequired) {
@@ -124,7 +130,7 @@ private fun DesktopConnection(sessions: DesktopSessions) {
     key(session) {
         LibraryWindow(
             library, assets, session.account,
-            if (busy) SyncStatus(SyncStatus.Phase.SYNCING, "Waiting for Google sign-in…") else engineFailure ?: status,
+            engineFailure ?: status,
             devices, session.device,
             onSignOut = if (sessions.testMode || busy) null else ({ confirming = true }),
             onReconnect = if (sessions.client == null || busy) null else ::connect,

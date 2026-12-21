@@ -53,11 +53,18 @@ internal data class DesktopSession(
     val engine: SyncEngine,
     val cache: Path,
     val saved: SavedAccount? = null,
+    val tokens: GoogleTokens? = null,
 )
 
-internal class DesktopSessions(private val root: Path, val client: GoogleClient?) {
-    private val fakeUrl = System.getenv("FUCKNOTES_SYNC_URL")?.takeIf { it.isNotBlank() }
-    private val fakeToken = System.getenv("FUCKNOTES_SYNC_TOKEN")?.takeIf { it.isNotBlank() }
+internal class DesktopSessions(
+    private val root: Path,
+    val client: GoogleClient?,
+    private val oauth: GoogleOAuth? = client?.let { GoogleOAuth(it) },
+    private val driveAccount: suspend (DriveRemote.Tokens) -> RemoteStore.Account = { DriveRemote(it).account() },
+    env: (String) -> String? = System::getenv,
+) {
+    private val fakeUrl = env("FUCKNOTES_SYNC_URL")?.takeIf { it.isNotBlank() }
+    private val fakeToken = env("FUCKNOTES_SYNC_TOKEN")?.takeIf { it.isNotBlank() }
     private val accountPath = root.resolve("account.json")
     val testMode = fakeUrl != null && fakeToken != null
 
@@ -66,38 +73,59 @@ internal class DesktopSessions(private val root: Path, val client: GoogleClient?
             val remote = DriveRemote(DriveRemote.Tokens { checkNotNull(fakeToken) }, checkNotNull(fakeUrl))
             return@withContext open(RemoteStore.Account("", "Test Drive"), remote, "test-" + sha256(fakeUrl + fakeToken))
         }
-        val config = client ?: return@withContext null
-        val saved = runCatching { desktopJson.decodeFromString<SavedAccount>(Files.readString(accountPath)) }.getOrNull()
-            ?: return@withContext null
+        val saved = savedAccount() ?: return@withContext null
         val vault = RefreshVault(root, saved.email)
-        val refresh = vault.read(saved.inKeyring)?.takeIf { it.isNotBlank() } ?: return@withContext null
-        val tokens = GoogleTokens(GoogleOAuth(config), refresh)
-        tokens.saveRefresh = { vault.update(saved.inKeyring, it) }
-        open(RemoteStore.Account(saved.email, saved.name), DriveRemote(tokens), accountKey(saved.email), saved)
+        val refresh = if (oauth != null) try {
+            vault.read(saved.inKeyring)?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } catch (_: LinkageError) {
+            null
+        } else null
+        val tokens = tokens(saved, refresh)
+        open(RemoteStore.Account(saved.email, saved.name), DriveRemote(tokens), accountKey(saved.email), saved, tokens)
     }
 
     suspend fun signIn(): DesktopSession = withContext(Dispatchers.IO) {
-        val oauth = GoogleOAuth(checkNotNull(client))
-        val grant = oauth.signIn()
-        val refresh = grant.refresh ?: throw RemoteStore.SignInRequired("Google did not grant offline access. Try signing in again.")
-        val tokens = GoogleTokens(oauth, refresh, grant)
-        val remote = DriveRemote(tokens)
-        val account = remote.account()
-        require(account.email.isNotBlank()) { "Google did not identify the Drive account." }
-        // Partition cached libraries by Drive account, even if the user kept their local copies.
-        val session = open(account, remote, accountKey(account.email))
-        val previous = runCatching { desktopJson.decodeFromString<SavedAccount>(Files.readString(accountPath)) }.getOrNull()
+        val previous = savedAccount()
+        val (account, grant) = consent(previous?.email)
+        val refresh = requireRefresh(grant)
         val vault = RefreshVault(root, account.email)
-        val sameAccount = previous?.takeIf { accountKey(it.email) == accountKey(account.email) }
-        val inKeyring = vault.save(refresh)
+        val inKeyring = previous?.inKeyring?.also { vault.update(it, refresh) } ?: vault.save(refresh)
         val saved = SavedAccount(account.email, account.name, inKeyring)
+        val tokens = tokens(saved, refresh, grant)
+        val session = open(account, DriveRemote(tokens), accountKey(account.email), saved, tokens)
         writeAtomically(accountPath, desktopJson.encodeToString(saved))
-        if (previous != null && (sameAccount == null || previous.inKeyring != inKeyring)) {
-            runCatching { RefreshVault(root, previous.email).remove(previous.inKeyring) }
-        }
-        tokens.saveRefresh = { vault.update(inKeyring, it) }
-        session.copy(saved = saved)
+        session
     }
+
+    suspend fun reconnect(session: DesktopSession) {
+        val tokens = checkNotNull(session.tokens)
+        val (_, grant) = consent(session.account.email)
+        tokens.resume(grant)
+    }
+
+    private fun savedAccount(): SavedAccount? =
+        runCatching { desktopJson.decodeFromString<SavedAccount>(Files.readString(accountPath)) }.getOrNull()
+
+    private suspend fun consent(expectedEmail: String?): Pair<RemoteStore.Account, GoogleToken> {
+        val grant = checkNotNull(oauth).signIn(expectedEmail)
+        val account = driveAccount(DriveRemote.Tokens { grant.access })
+        require(account.email.isNotBlank()) { "Google did not identify the Drive account." }
+        if (expectedEmail != null && accountKey(account.email) != accountKey(expectedEmail)) {
+            throw RemoteStore.SignInRequired(
+                "$expectedEmail is connected. You signed in as ${account.email}. Sign in again with $expectedEmail to resume sync.",
+            )
+        }
+        return account to grant
+    }
+
+    private fun tokens(saved: SavedAccount, refresh: String?, grant: GoogleToken? = null) =
+        GoogleTokens({ checkNotNull(oauth).refresh(it) }, refresh, grant) {
+            RefreshVault(root, saved.email).update(saved.inKeyring, it)
+        }
 
     suspend fun signOut(session: DesktopSession) = withContext(Dispatchers.IO) {
         session.saved?.let {
@@ -127,7 +155,13 @@ internal class DesktopSessions(private val root: Path, val client: GoogleClient?
         Unit
     }
 
-    private fun open(account: RemoteStore.Account, remote: DriveRemote, key: String, saved: SavedAccount? = null): DesktopSession {
+    private fun open(
+        account: RemoteStore.Account,
+        remote: DriveRemote,
+        key: String,
+        saved: SavedAccount? = null,
+        tokens: GoogleTokens? = null,
+    ): DesktopSession {
         Files.createDirectories(root)
         val idPath = root.resolve("device-id")
         val id = if (Files.isRegularFile(idPath)) Files.readString(idPath).trim() else UUID.randomUUID().toString().also {
@@ -138,7 +172,7 @@ internal class DesktopSessions(private val root: Path, val client: GoogleClient?
         val device = DeviceInfo(id, name, platform, appVersion = "1.2.1")
         val cache = root.resolve("libraries").resolve(key)
         val store = FileLocalStore(cache)
-        return DesktopSession(account, device, store, SyncEngine(store, remote, device, canWrite = false), cache, saved)
+        return DesktopSession(account, device, store, SyncEngine(store, remote, device, canWrite = false), cache, saved, tokens)
     }
 
     private fun accountKey(email: String) = sha256(email.trim().lowercase())
