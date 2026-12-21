@@ -61,7 +61,7 @@ class BenchSeed(private val context: Context) {
         )
         for ((name, strokes) in listOf("small" to 40, "1k" to 1_000, "5k" to 5_000, "10k" to 10_000, "25k" to 25_000)) {
             val pages = (strokes + PER_PAGE - 1) / PER_PAGE
-            val id = add(notebook("Bench $name", strokes, pages))
+            val id = add(notebook("Bench $name", ink(strokes, pages), pages))
             // A picture under the ink of every fifth page, the way a slide or a photo sits there.
             for (page in 0 until pages step 5) if (strokes > 40) db.attachmentDao().insert(picture(id, page))
         }
@@ -75,6 +75,8 @@ class BenchSeed(private val context: Context) {
             db.folderDao().insert(FolderEntity(name = "Folder ${i + 1}", parentId = null, createdAt = start))
         }
         val tags = List(12) { i -> db.tagDao().insert(TagEntity(name = "tag${i + 1}")) }
+        // Forty different drawings shared by a thousand notebooks: each still has its own row and cover.
+        val drawings = List(40) { ink(random.nextInt(20, 400), 2) }
         for (batch in (0 until count).chunked(100)) db.writeTransaction {
             for (i in batch) {
                 val base = NoteEntity(
@@ -85,7 +87,7 @@ class BenchSeed(private val context: Context) {
                 val id = db.noteDao().insert(when (random.nextInt(20)) {
                     in 0..8 -> base.copy(type = NoteType.TEXT, body = prose(random.nextInt(200, 4_000)))
                     in 9..11 -> base.copy(type = NoteType.CHECKLIST, checklistJson = checklist(random.nextInt(4, 40)))
-                    else -> notebook(base.title, random.nextInt(20, 400), 2).copy(
+                    else -> notebook(base.title, drawings.random(random), 2).copy(
                         folderId = base.folderId, position = base.position,
                         createdAt = base.createdAt, updatedAt = base.updatedAt, appearance = base.appearance,
                     )
@@ -111,9 +113,9 @@ class BenchSeed(private val context: Context) {
     private fun checklist(n: Int) = Json { encodeDefaults = true }
         .encodeToString(List(n) { ChecklistItem("item$it", words(random.nextInt(2, 7)), random.nextInt(3) == 0) })
 
-    private fun notebook(title: String, strokes: Int, pages: Int) = NoteEntity(
+    private fun notebook(title: String, drawing: String, pages: Int) = NoteEntity(
         title = title, type = NoteType.NOTEBOOK, pageCount = pages, pagesExplicitlyCreated = true,
-        paperStyle = PaperStyle.DOTTED, pageFormat = spec.encode(), drawingJson = ink(strokes, pages),
+        paperStyle = PaperStyle.DOTTED, pageFormat = spec.encode(), drawingJson = drawing,
     )
 
     /** Rows of looping, joined-up shapes with a pen's sample rate and pressure, in the stored form. */

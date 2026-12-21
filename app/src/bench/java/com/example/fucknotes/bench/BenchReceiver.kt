@@ -31,6 +31,12 @@ class BenchReceiver : BroadcastReceiver() {
                     BenchSeed(context.applicationContext).run(intent.getIntExtra("notes", 3000))
                 }
             }
+            "costs" -> {
+                finish("timing")
+                CoroutineScope(Dispatchers.Default).launch {
+                    BenchCosts(context.applicationContext).run(intent.getStringExtra("title")?.replace('_', ' ') ?: "Bench 25k")
+                }
+            }
             else -> finish("unknown command $command")
         }
     }

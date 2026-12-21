@@ -386,6 +386,24 @@ class Bench:
             time.sleep(.6)
         self.put("search.type_to_results_ms", spread(waits))
 
+    def costs(self, title):
+        """The steps behind an opening and a save, one at a time; see BenchCosts."""
+        self.shelf()
+        self.d.sh(f"rm -f {FILES}/costs.txt")
+        self.d.command("costs", "--es title " + title.replace(" ", "_"))
+        for _ in range(90):
+            time.sleep(2)
+            text = self.d.sh(f"cat {FILES}/costs.txt 2>/dev/null || true")
+            if text:
+                break
+        for line in text.splitlines():
+            name, *rest = line.split()
+            if "mb" in rest:
+                times = [float(x) for x in rest[:rest.index("mb")]]
+                self.put(f"cost.{name}_ms", dict(spread(times), mb=float(rest[-1])))
+            else:
+                self.put(f"cost.{name}", rest[0])
+
     def memory(self, title):
         def used():
             out = self.d.sh(f"dumpsys meminfo {PKG}")
@@ -405,7 +423,7 @@ def main():
     ap.add_argument("--seed", action="store_true", help="fill a fresh install with the generated shelf")
     ap.add_argument("--compile", choices=["install", "verify", "speed-profile"], default="speed-profile",
                     help="how much of the app is compiled ahead: what the installer left, nothing, or its profiles")
-    ap.add_argument("--only", help="comma separated: start,open,shelf,page,pen,erase,type,tabs,search,memory")
+    ap.add_argument("--only", help="comma separated: costs,start,open,shelf,page,pen,erase,type,tabs,search,memory")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--out")
     ap.add_argument("--uninstall", action="store_true", help="remove the bench app and the driver, then stop")
@@ -457,10 +475,11 @@ def main():
     ))
     if a.apk:
         b.put("apk_mb", round(Path(a.apk).stat().st_size / 1e6, 2))
-    want = a.only.split(",") if a.only else ["start", "open", "shelf", "page", "pen", "erase", "type", "tabs", "search", "memory"]
+    want = a.only.split(",") if a.only else ["costs", "start", "open", "shelf", "page", "pen", "erase", "type", "tabs", "search", "memory"]
     try:
         if "start" in want: b.startup()
         b.locate()
+        if "costs" in want: b.costs("Bench 25k")
         if "open" in want:
             b.opening("Bench small", 2)
             b.opening("Bench 5k", 6)
