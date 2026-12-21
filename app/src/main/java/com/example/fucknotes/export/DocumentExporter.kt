@@ -3,6 +3,7 @@ package com.example.fucknotes.export
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Picture
 import android.graphics.pdf.PdfDocument
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -16,6 +17,8 @@ import com.example.fucknotes.document.ui.DocumentPages
 import com.example.fucknotes.ui.document.DocumentBridge
 import com.example.fucknotes.ui.document.StillDocumentHost
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -64,8 +67,11 @@ internal class DocumentExporter(private val context: Context) {
     suspend fun firstPage(document: RichDocument, title: String, dark: Boolean, width: Int): Bitmap {
         val laid = lay(document, title)
         val scale = width / laid.setup.width
+        val record = Picture()
+        laid.draw(record.beginRecording(ceil(laid.setup.width).toInt(), ceil(laid.setup.height).toInt()), 0, dark)
+        record.endRecording()
         val bitmap = Bitmap.createBitmap(width, (laid.setup.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        laid.draw(Canvas(bitmap).apply { scale(scale, scale) }, 0, dark)
+        Canvas(bitmap).apply { scale(scale, scale) }.drawPicture(record)
         return bitmap
     }
 
@@ -83,10 +89,17 @@ internal class DocumentExporter(private val context: Context) {
         documents.read(note).also { check(it.problem == null) { it.problem.orEmpty() } }.document
 }
 
-/** [canvas] is measured in points. */
-internal fun DocumentExporter.Laid.draw(canvas: Canvas, index: Int, dark: Boolean) = CanvasDrawScope().draw(
-    Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(canvas), Size(setup.width, setup.height),
-) { with(pages) { drawPage(index, dark) } }
+/**
+ * Draws a page on a canvas that only records, such as a PDF page's; it is measured in points.
+ *
+ * Always on the main thread: Compose sends all text of the process through one shared canvas object,
+ * so text drawn elsewhere ends up on the screen, or the screen's text on this page.
+ */
+internal suspend fun DocumentExporter.Laid.draw(canvas: Canvas, index: Int, dark: Boolean) = withContext(Dispatchers.Main) {
+    CanvasDrawScope().draw(
+        Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(canvas), Size(setup.width, setup.height),
+    ) { with(pages) { drawPage(index, dark) } }
+}
 
 internal fun String.isWebAddress(): Boolean =
     listOf("http://", "https://", "mailto:", "tel:").any { startsWith(it, ignoreCase = true) }

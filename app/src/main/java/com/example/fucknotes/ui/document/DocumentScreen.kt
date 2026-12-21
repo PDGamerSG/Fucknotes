@@ -208,8 +208,8 @@ fun DocumentScreen(
                 KeepPlace(viewModel, editor)
                 CompositionLocalProvider(LocalDocumentBackHandler provides { enabled, back -> BackHandler(enabled && active, back) }) {
                     DocumentEditor(editor, host, Modifier.weight(1f).fillMaxWidth(), night = state.dark) {
-                        ToolButton(Icons.Outlined.PictureAsPdf, "Export as PDF", { share(ExportFormat.PDF, "Export PDF") }, size = 36.dp, iconSize = 19.dp)
-                        ToolButton(Icons.Outlined.Share, "Export and share", { dialog = DocumentAction.EXPORT }, size = 36.dp, iconSize = 19.dp)
+                        ToolButton(Icons.Outlined.PictureAsPdf, "Export as PDF", { share(ExportFormat.PDF, "Export PDF") }, size = 44.dp, iconSize = 21.dp)
+                        ToolButton(Icons.Outlined.Share, "Export and share", { dialog = DocumentAction.EXPORT }, size = 44.dp, iconSize = 21.dp)
                     }
                 }
             }
