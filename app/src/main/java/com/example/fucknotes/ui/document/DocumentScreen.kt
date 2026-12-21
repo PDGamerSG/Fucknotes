@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.fucknotes.data.document.isBlank
 import com.example.fucknotes.document.ui.DocumentController
 import com.example.fucknotes.document.ui.DocumentEditor
+import com.example.fucknotes.document.ui.LocalDocumentBackHandler
 import com.example.fucknotes.document.ui.rememberDocumentController
 import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.lock.rememberNoteAuthentication
@@ -204,9 +206,11 @@ fun DocumentScreen(
                 )
                 SideEffect { controller = editor; host.controller = editor }
                 KeepPlace(viewModel, editor)
-                DocumentEditor(editor, host, Modifier.weight(1f).fillMaxWidth(), night = state.dark) {
-                    ToolButton(Icons.Outlined.PictureAsPdf, "Export as PDF", { share(ExportFormat.PDF, "Export PDF") }, size = 36.dp, iconSize = 19.dp)
-                    ToolButton(Icons.Outlined.Share, "Export and share", { dialog = DocumentAction.EXPORT }, size = 36.dp, iconSize = 19.dp)
+                CompositionLocalProvider(LocalDocumentBackHandler provides { enabled, back -> BackHandler(enabled && active, back) }) {
+                    DocumentEditor(editor, host, Modifier.weight(1f).fillMaxWidth(), night = state.dark) {
+                        ToolButton(Icons.Outlined.PictureAsPdf, "Export as PDF", { share(ExportFormat.PDF, "Export PDF") }, size = 36.dp, iconSize = 19.dp)
+                        ToolButton(Icons.Outlined.Share, "Export and share", { dialog = DocumentAction.EXPORT }, size = 36.dp, iconSize = 19.dp)
+                    }
                 }
             }
         }

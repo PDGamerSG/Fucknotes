@@ -1,12 +1,14 @@
 package com.example.fucknotes.ui.document
 
 import android.content.Context
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontVariation
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.ui.DocumentFonts
 import com.example.fucknotes.document.ui.DocumentHost
 import com.example.fucknotes.document.ui.DocumentPages
+import com.example.fucknotes.document.ui.fonts.BundledFonts
 import com.example.fucknotes.media.DocumentType
-import androidx.compose.ui.text.font.FontFamily
 import java.io.File
 import java.io.InputStream
 
@@ -20,7 +22,14 @@ internal object DocumentBridge {
 
     class Imported(val document: RichDocument, val pictures: Collection<Picture>, val title: String?, val warnings: List<String>)
 
-    fun fonts(context: Context): DocumentFonts = SystemFonts
+    // One for the whole app: it remembers the font files it has opened.
+    @Volatile private var fonts: DocumentFonts? = null
+
+    fun fonts(context: Context): DocumentFonts = fonts ?: synchronized(this) {
+        fonts ?: context.applicationContext.assets.let { assets ->
+            BundledFonts(load = { path, weight, style -> Font(path, assets, weight, style, FontVariation.Settings(weight, style)) })
+        }.also { fonts = it }
+    }
 
     suspend fun layOut(context: Context, document: RichDocument, host: DocumentHost): DocumentPages = missing()
 
@@ -35,9 +44,4 @@ internal object DocumentBridge {
     suspend fun markdown(document: RichDocument, picture: suspend (String) -> File?): String = missing()
 
     private fun missing(): Nothing = error("Documents are not built into this version")
-
-    private object SystemFonts : DocumentFonts {
-        override val families = listOf("Sans Serif", "Serif", "Monospace")
-        override fun family(name: String) = FontFamily.Default
-    }
 }
