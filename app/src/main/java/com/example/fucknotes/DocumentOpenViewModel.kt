@@ -7,11 +7,16 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.fucknotes.media.DocumentImporter
+import com.example.fucknotes.media.DocumentType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-data class DocumentOpenState(val progress: String? = null, val noteId: Long? = null, val error: String? = null)
+data class DocumentOpenState(
+    val progress: String? = null, val noteId: Long? = null, val error: String? = null,
+    /** A Word file that waits for the answer to how it should be opened. */
+    val wordFile: Uri? = null,
+)
 
 /** Activity-owned import survives rotation and consumes VIEW/SEND intents once. */
 class DocumentOpenViewModel(app: Application) : AndroidViewModel(app) {
@@ -36,18 +41,28 @@ class DocumentOpenViewModel(app: Application) : AndroidViewModel(app) {
             else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             else -> null
         } ?: return
+        import(uri, intent.type, null)
+    }
+
+    fun openWord(uri: Uri, asDocument: Boolean) = import(uri, DocumentType.MIME_DOCX, asDocument)
+
+    private fun import(uri: Uri, type: String?, asDocument: Boolean?) {
         val app = getApplication<Application>()
         if (mutable.value.progress != null) return
         mutable.value = DocumentOpenState(progress = "Opening document…")
         viewModelScope.launch {
             try {
                 val importer = DocumentImporter(app, ServiceLocator.notes(app))
-                val kind = importer.detect(uri, intent.type)
+                val kind = importer.detect(uri, type)
                 if (kind == null) {
                     consumed()
                     return@launch
                 }
-                val note = importer.import(uri, kind, null) { mutable.value = DocumentOpenState(progress = it) }
+                if (kind == DocumentType.Kind.DOCX && asDocument == null) {
+                    mutable.value = DocumentOpenState(wordFile = uri)
+                    return@launch
+                }
+                val note = importer.import(uri, kind, null, asDocument == true) { mutable.value = DocumentOpenState(progress = it) }
                 mutable.value = DocumentOpenState(noteId = note)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
