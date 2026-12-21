@@ -173,7 +173,11 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         return file
     }
 
-    private suspend fun renderText(note: NoteEntity, markdown: Boolean): String = buildString {
+    private suspend fun renderText(note: NoteEntity, markdown: Boolean): String =
+        // A document says itself what stands on it, its heading included.
+        if (note.type == NoteType.DOCUMENT) (if (markdown) documents.markdown(note) else note.body) else renderNote(note, markdown)
+
+    private suspend fun renderNote(note: NoteEntity, markdown: Boolean): String = buildString {
         val title = note.title.ifBlank { "Untitled" }
         if (markdown) appendLine("# $title") else appendLine(title)
         appendLine()
@@ -187,9 +191,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 if (note.body.isNotBlank()) appendLine(note.body)
             }
 
-            NoteType.TEXT -> appendLine(note.body)
-
-            NoteType.DOCUMENT -> appendLine(if (markdown) documents.markdown(note) else note.body)
+            NoteType.TEXT, NoteType.DOCUMENT -> appendLine(note.body)
         }
         appendLine()
         appendLine("Updated ${stamp(note.updatedAt)}")
