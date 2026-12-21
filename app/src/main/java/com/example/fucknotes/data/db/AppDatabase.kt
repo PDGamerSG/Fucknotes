@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
@@ -29,8 +31,10 @@ private abstract class SqlMigration(from: Int, to: Int) : Migration(from, to) {
         AttachmentEntity::class,
         DriveFileEntity::class,
         DriveFolderEntity::class,
+        SyncItemEntity::class,
+        SyncBlobEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -41,6 +45,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun attachmentDao(): AttachmentDao
     abstract fun driveDao(): DriveDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         private const val NAME = "fucknotes.db"
@@ -125,9 +130,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Give existing folders their creation date as the first sync edit date. */
+        private val MIGRATION_8_9 = object : SqlMigration(8, 9) {
+            override fun migrateStatements(execute: (String) -> Unit) {
+                execute("ALTER TABLE folders ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                execute("UPDATE folders SET updatedAt = createdAt")
+                execute("ALTER TABLE attachments ADD COLUMN syncExtension TEXT")
+                execute(
+                    "CREATE TABLE sync_items (kind TEXT NOT NULL, localId INTEGER NOT NULL, uid TEXT NOT NULL, " +
+                        "baseJson TEXT, syncedStamp TEXT, removedByUser INTEGER NOT NULL, PRIMARY KEY(kind, localId))"
+                )
+                execute("CREATE UNIQUE INDEX index_sync_items_uid ON sync_items (uid)")
+                execute("CREATE TABLE sync_blobs (path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(path))")
+                execute("CREATE INDEX index_sync_blobs_sha256 ON sync_blobs (sha256)")
+            }
+        }
+
         /** The migration between two adjacent versions, for the instrumentation tests. */
         fun migrationForTests(from: Int, to: Int): Migration =
-            listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .first { it.startVersion == from && it.endVersion == to }
 
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
@@ -151,7 +172,12 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_5_6)
                 .addMigrations(MIGRATION_6_7)
                 .addMigrations(MIGRATION_7_8)
+                .addMigrations(MIGRATION_8_9)
                 // Foreign keys drive the note -> tag/attachment cascades.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
     }
 }
+
+/** Keeps multi-table writes atomic on Room's native SQLite driver. */
+internal suspend fun <R> AppDatabase.writeTransaction(block: suspend () -> R): R =
+    useWriterConnection { connection -> connection.immediateTransaction { block() } }

@@ -1,6 +1,7 @@
 package com.example.fucknotes.data.repo
 
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -39,7 +40,8 @@ private fun normalizePenTray(stored: List<PenPreset>?): List<PenPreset> {
 }
 
 /** App-wide preferences: appearance, list behaviour and the note-lock passcode. */
-class SettingsRepository(private val context: Context) {
+class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.dataStore)
 
     private object Keys {
         val themeMode = stringPreferencesKey("theme_mode")
@@ -68,6 +70,10 @@ class SettingsRepository(private val context: Context) {
         val penTertiaryAction = stringPreferencesKey("pen_tertiary_action")
         val openTabs = stringPreferencesKey("open_tabs")
         val installId = stringPreferencesKey("install_id")
+        val syncEmail = stringPreferencesKey("sync_email")
+        val syncOwner = stringPreferencesKey("sync_base_owner")
+        val debugSyncUrl = stringPreferencesKey("debug_sync_url")
+        val debugSyncToken = stringPreferencesKey("debug_sync_token")
         val driveEmail = stringPreferencesKey("drive_email")
         val driveName = stringPreferencesKey("drive_name")
         val driveRootId = stringPreferencesKey("drive_root_id")
@@ -129,7 +135,7 @@ class SettingsRepository(private val context: Context) {
         val driveName: String = "",
         /** Drive id of the app's top folder, once it exists. */
         val driveRootId: String = "",
-        val driveAutoSync: Boolean = true,
+        val driveAutoSync: Boolean = false,
         val driveLastSyncAt: Long = 0,
         val driveLastError: String = "",
         /** PDF exports carry the note's own data, so they can be opened back into an editable note. */
@@ -148,13 +154,13 @@ class SettingsRepository(private val context: Context) {
         val driveSignedIn: Boolean get() = driveEmail.isNotBlank()
     }
 
-    val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
+    val settings: Flow<Settings> = store.data.map { it.toSettings() }
 
     /**
      * The editor's open tabs, oldest first, kept apart from [Settings] so a tab change does not
      * re-emit every screen that only watches the theme.
      */
-    val openTabIds: Flow<List<Long>> = context.dataStore.data.map { prefs ->
+    val openTabIds: Flow<List<Long>> = store.data.map { prefs ->
         prefs[Keys.openTabs].orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }
     }
 
@@ -194,7 +200,7 @@ class SettingsRepository(private val context: Context) {
         driveEmail = this[Keys.driveEmail].orEmpty(),
         driveName = this[Keys.driveName].orEmpty(),
         driveRootId = this[Keys.driveRootId].orEmpty(),
-        driveAutoSync = this[Keys.driveAutoSync] ?: true,
+        driveAutoSync = this[Keys.driveAutoSync] ?: !this[Keys.driveEmail].isNullOrBlank(),
         driveLastSyncAt = this[Keys.driveLastSyncAt] ?: 0L,
         driveLastError = this[Keys.driveLastError].orEmpty(),
         editablePdfExports = this[Keys.editablePdfExports] ?: true,
@@ -230,7 +236,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPenPrimaryAction(v: PenButtonAction) = edit { it[Keys.penPrimaryAction] = v.name }
     suspend fun setPenSecondaryAction(v: PenButtonAction) = edit { it[Keys.penSecondaryAction] = v.name }
     suspend fun setPenTertiaryAction(v: PenButtonAction) = edit { it[Keys.penTertiaryAction] = v.name }
-    suspend fun setDriveAccount(email: String, name: String) = edit { it[Keys.driveEmail] = email; it[Keys.driveName] = name }
+    suspend fun setDriveAccount(email: String, name: String) = edit {
+        it[Keys.driveEmail] = email
+        it[Keys.driveName] = name
+        it[Keys.driveAutoSync] = true
+    }
     suspend fun setDriveRootId(id: String) = edit { it[Keys.driveRootId] = id }
     suspend fun setDriveAutoSync(v: Boolean) = edit { it[Keys.driveAutoSync] = v }
     suspend fun setDriveLastSync(at: Long, error: String = "") = edit { it[Keys.driveLastSyncAt] = at; it[Keys.driveLastError] = error }
@@ -246,18 +256,42 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHomeSidebarCollapsed(v: Boolean) = edit { it[Keys.homeSidebarCollapsed] = v }
     suspend fun clearDriveAccount() = edit {
         it.remove(Keys.driveEmail); it.remove(Keys.driveName); it.remove(Keys.driveRootId)
-        it.remove(Keys.driveLastSyncAt); it.remove(Keys.driveLastError)
+        it.remove(Keys.driveLastSyncAt); it.remove(Keys.driveLastError); it.remove(Keys.driveAutoSync)
     }
 
     /**
      * A random id for this install, minted once. Editable PDFs carry it next to the note id, so a
      * file coming back to the same install finds its own note instead of making a copy.
      */
-    suspend fun installId(): String {
-        context.dataStore.data.first()[Keys.installId]?.takeIf { it.isNotBlank() }?.let { return it }
-        val fresh = java.util.UUID.randomUUID().toString()
-        edit { it[Keys.installId] = fresh }
-        return fresh
+    suspend fun installId(): String = store.edit {
+        if (it[Keys.installId].isNullOrBlank()) it[Keys.installId] = java.util.UUID.randomUUID().toString()
+    }[Keys.installId]!!
+
+    internal data class SyncAccount(val email: String, val baseOwner: String, val debug: DebugDrive?)
+    internal data class DebugDrive(val url: String, val token: String)
+
+    internal suspend fun syncAccount(): SyncAccount {
+        val prefs = store.data.first()
+        val url = prefs[Keys.debugSyncUrl]
+        val token = prefs[Keys.debugSyncToken]
+        return SyncAccount(prefs[Keys.syncEmail].orEmpty(), prefs[Keys.syncOwner].orEmpty(),
+            if (url != null && token != null) DebugDrive(url, token) else null)
+    }
+
+    internal suspend fun setSyncOwner(owner: String) = edit { it[Keys.syncOwner] = owner }
+
+    internal suspend fun setSyncEmail(email: String?) = edit {
+        if (email == null) it.remove(Keys.syncEmail) else it[Keys.syncEmail] = email
+    }
+
+    internal suspend fun setDebugDrive(debug: DebugDrive?) = edit {
+        if (debug == null) {
+            it.remove(Keys.debugSyncUrl)
+            it.remove(Keys.debugSyncToken)
+        } else {
+            it[Keys.debugSyncUrl] = debug.url
+            it[Keys.debugSyncToken] = debug.token
+        }
     }
 
     // ---- note lock ---------------------------------------------------------
@@ -271,7 +305,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun checkPasscode(code: String): Boolean {
-        val stored = context.dataStore.data.first()[Keys.passcodeHash] ?: return false
+        val stored = store.data.first()[Keys.passcodeHash] ?: return false
         return stored == hash(code)
     }
 
@@ -282,6 +316,6 @@ class SettingsRepository(private val context: Context) {
     }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        context.dataStore.edit(block)
+        store.edit(block)
     }
 }

@@ -85,6 +85,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         goFullscreen()
 
+        if (BuildConfig.DEBUG) ServiceLocator.sync(this).acceptDebugIntent(intent)
         documentOpen.acceptInitial(intent)
 
         val settingsRepo = ServiceLocator.settings(this)
@@ -163,6 +164,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (BuildConfig.DEBUG) ServiceLocator.sync(this).acceptDebugIntent(intent)
         documentOpen.accept(intent)
     }
 
@@ -172,7 +174,7 @@ class MainActivity : FragmentActivity() {
             this, penRelay, IntentFilter(PEN_RELAY_ACTION),
             android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED,
         )
-        // Drive catches up when the app comes back, if an account is connected and it is time.
+        // Optional PDF copies catch up when their export interval has elapsed.
         ServiceLocator.drive(this).syncIfDue()
     }
 

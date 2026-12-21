@@ -63,6 +63,10 @@ internal class PageInkStore(context: Context, noteId: Long) {
         write(name, bitmap)
     }
 
+    fun forgetCovers() {
+        dir.listFiles()?.filter { it.name.startsWith("cover-") }?.forEach { it.delete() }
+    }
+
     /** Written beside and moved into place, so a killed process never leaves half a picture. */
     fun write(name: String, bitmap: Bitmap) {
         val file = File(dir, name)

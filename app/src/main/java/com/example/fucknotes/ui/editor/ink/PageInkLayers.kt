@@ -462,6 +462,7 @@ internal val InkBuilders = inkThreads(6, "ink-build")
 @Composable
 internal fun rememberInkLayers(
     strokes: () -> List<InkStroke>, load: () -> InkLoad, camera: InkCamera, spec: PageSpec, count: Int, dark: Boolean,
+    contentVersion: Long = 0,
 ): PageInkLayers {
     val context = LocalContext.current
     val roomy = remember(context) {
@@ -472,7 +473,7 @@ internal fun rememberInkLayers(
     val latest by rememberUpdatedState(strokes)
     val progress by rememberUpdatedState(load)
     val pages by rememberUpdatedState(count)
-    val layers = remember(camera, spec, dark, roomy) { PageInkLayers(spec, roomy, dark).also { it.begin(load()) } }
+    val layers = remember(camera, spec, dark, roomy, contentVersion) { PageInkLayers(spec, roomy, dark).also { it.begin(load()) } }
     LaunchedEffect(layers) {
         val start = progress()
         if (start.loading && start.store != null && start.pictures != null) layers.restore(start.store, start.pictures, camera)

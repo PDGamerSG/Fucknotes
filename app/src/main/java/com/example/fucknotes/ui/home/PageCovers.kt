@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.util.LruCache
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +29,9 @@ import com.example.fucknotes.ui.editor.ink.inkThreads
 import com.example.fucknotes.ui.editor.ink.previewScale
 import com.example.fucknotes.ui.editor.ink.rasterisePage
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.io.File
 
 /**
@@ -42,22 +46,44 @@ internal object PageCovers {
     private val blank: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     private val threads = inkThreads(2, "covers")
 
-    private fun keyOf(note: NoteEntity, dark: Boolean) = "cover-${if (dark) "d" else "l"}-${note.updatedAt}"
+    private val versions = MutableStateFlow<Map<Long, Long>>(emptyMap())
 
-    fun ready(note: NoteEntity, dark: Boolean): Bitmap? = memory.get("${note.id}/${keyOf(note, dark)}")
+    fun version(id: Long) = versions.value[id] ?: 0
+    fun observeVersion(id: Long) = versions.map { it[id] ?: 0 }.distinctUntilChanged()
 
-    suspend fun load(context: Context, note: NoteEntity, dark: Boolean): Bitmap? {
-        val name = keyOf(note, dark)
+    /** Remote edits can carry the same timestamp, including edits made on two different devices. */
+    fun invalidate(context: Context, id: Long) = synchronized(this) {
+        PageInkStore(context, id).forgetCovers()
+        memory.snapshot().keys.filter { it.startsWith("$id/") }.forEach { memory.remove(it) }
+        synchronized(blank) { blank.removeAll { it.startsWith("$id/") } }
+        versions.value = versions.value + (id to version(id) + 1)
+    }
+
+    private fun keyOf(note: NoteEntity, dark: Boolean, version: Long) =
+        "cover-${if (dark) "d" else "l"}-${note.updatedAt}_$version"
+
+    fun ready(note: NoteEntity, dark: Boolean, version: Long): Bitmap? =
+        memory.get("${note.id}/${keyOf(note, dark, version)}")
+
+    suspend fun load(context: Context, note: NoteEntity, dark: Boolean, version: Long): Bitmap? {
+        val name = keyOf(note, dark, version)
         val key = "${note.id}/$name"
         if (key in blank) return null
-        ready(note, dark)?.let { return it }
+        ready(note, dark, version)?.let { return it }
         return withContext(threads) {
             val store = PageInkStore(context, note.id)
-            store.read(name) ?: runCatching { draw(context, note.id, store, dark) }.getOrNull()?.let { made ->
-                store.writeCover(name, made)
-                store.read(name) ?: made
+            val saved = store.read(name)
+            val result = saved ?: runCatching { draw(context, note.id, store, dark) }.getOrNull()
+            synchronized(this@PageCovers) {
+                if (version != version(note.id)) return@synchronized null
+                if (result == null) blank += key
+                else {
+                    if (saved == null) store.writeCover(name, result)
+                    memory.put(key, result)
+                }
+                result
             }
-        }.also { if (it != null) memory.put(key, it) else blank += key }
+        }
     }
 
     private suspend fun draw(context: Context, id: Long, store: PageInkStore, dark: Boolean): Bitmap? {
@@ -119,9 +145,11 @@ internal object PageCovers {
 @Composable
 internal fun rememberCover(note: NoteEntity, dark: Boolean): Bitmap? {
     val context = LocalContext.current.applicationContext
-    var cover by remember(note.id, dark) { mutableStateOf(PageCovers.ready(note, dark)) }
-    LaunchedEffect(note.id, note.updatedAt, note.locked, dark) {
-        cover = if (note.locked) null else PageCovers.load(context, note, dark)
+    val version by remember(note.id) { PageCovers.observeVersion(note.id) }
+        .collectAsState(initial = PageCovers.version(note.id))
+    var cover by remember(note.id, dark, version) { mutableStateOf(PageCovers.ready(note, dark, version)) }
+    LaunchedEffect(note.id, note.updatedAt, note.locked, dark, version) {
+        cover = if (note.locked) null else PageCovers.load(context, note, dark, version)
     }
     return cover
 }

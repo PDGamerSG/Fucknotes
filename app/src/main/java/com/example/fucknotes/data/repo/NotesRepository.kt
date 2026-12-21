@@ -1,21 +1,21 @@
 package com.example.fucknotes.data.repo
 
-import androidx.room.immediateTransaction
-import androidx.room.useWriterConnection
 import com.example.fucknotes.data.db.AppDatabase
 import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.FolderEntity
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
+import com.example.fucknotes.data.db.writeTransaction
+import com.example.fucknotes.sync.Kind
+import com.example.fucknotes.sync.pruneMedia
+import com.example.fucknotes.sync.recordUserRemoval
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.NotebookPageEdit
 import com.example.fucknotes.data.ink.PageSpec
 import com.example.fucknotes.data.model.ChecklistItem
 import com.example.fucknotes.data.model.NoteType
-import kotlinx.coroutines.flow.first
-import java.io.File
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.PageAppearance
 import com.example.fucknotes.data.model.MAX_NOTEBOOK_PAGES
@@ -24,10 +24,6 @@ import com.example.fucknotes.data.model.SortOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
-
-/** Keeps multi-table writes atomic on Room's native SQLite driver. */
-private suspend fun <R> AppDatabase.writeTransaction(block: suspend () -> R): R =
-    useWriterConnection { connection -> connection.immediateTransaction { block() } }
 
 /** Single funnel for every read and write the UI performs. */
 class NotesRepository(
@@ -111,18 +107,20 @@ class NotesRepository(
      * Overwrites a note's content from an editable PDF that is newer than it: the row, the page
      * images (old ones go, since the file carries the full set) and the tags.
      */
-    suspend fun replaceNoteContent(note: NoteEntity, images: List<AttachmentEntity>, tagNames: List<String>) =
-        db.writeTransaction {
-            notes.update(note)
-            attachments.forNote(note.id).filter { it.type == AttachmentType.IMAGE }.forEach { old ->
-                attachments.delete(old.id)
-                File(old.path).delete()
-            }
+    suspend fun replaceNoteContent(note: NoteEntity, images: List<AttachmentEntity>, tagNames: List<String>) {
+        val paths = db.writeTransaction {
+            val old = notes.getNote(note.id) ?: return@writeTransaction emptyList()
+            notes.update(note.copy(updatedAt = maxOf(note.updatedAt, old.updatedAt + 1)))
+            val replaced = attachments.forNote(note.id).filter { it.type == AttachmentType.IMAGE }
+            replaced.forEach { attachments.delete(it.id) }
             images.forEach { attachments.insert(it.copy(id = 0, noteId = note.id)) }
-            val current = tags.observeTagsForNote(note.id).first()
-            tagNames.filter { name -> current.none { it.name.equals(name, ignoreCase = true) } }
+            val current = tags.namesForNote(note.id)
+            tagNames.filter { name -> current.none { it.equals(name, ignoreCase = true) } }
                 .forEach { linkTag(note.id, it) }
+            replaced.map { it.path }
         }
+        db.pruneMedia(paths)
+    }
 
     /** Includes descendants so exporting a collection never silently omits its folders. */
     suspend fun notesInFolderTree(folderId: Long): List<NoteEntity> {
@@ -198,28 +196,36 @@ class NotesRepository(
     // Shelf actions can finish while a departing editor is encoding its last strokes.
     // A content save must never override the separately authenticated lock setting.
     suspend fun save(note: NoteEntity) = db.writeTransaction {
-        notes.update(note.copy(locked = notes.isLocked(note.id), updatedAt = System.currentTimeMillis()))
+        val current = db.syncDao().note(note.id) ?: return@writeTransaction
+        notes.update(note.copy(
+            folderId = current.folderId, position = current.position, pinned = current.pinned,
+            archived = current.archived, locked = current.locked, deletedAt = current.deletedAt,
+            reminderAt = current.reminderAt, updatedAt = maxOf(System.currentTimeMillis(), current.updatedAt + 1),
+        ))
     }
 
     suspend fun trash(ids: List<Long>) = notes.moveToTrash(ids, System.currentTimeMillis())
 
     suspend fun restore(ids: List<Long>) = notes.restore(ids, System.currentTimeMillis())
 
-    suspend fun deleteForever(ids: List<Long>) {
-        ids.forEach { removeAttachmentFiles(it) }
-        notes.deleteForever(ids)
-        onDeleted(ids)
-    }
+    suspend fun deleteForever(ids: List<Long>) = deleteNotes { ids }
 
-    suspend fun emptyTrash() {
-        val gone = notes.allNotes().filter { it.deletedAt != null }.map { it.id }
-        gone.forEach { removeAttachmentFiles(it) }
-        notes.emptyTrash()
-        onDeleted(gone)
-    }
+    suspend fun emptyTrash() = deleteNotes { notes.trashedIds(cutoff = null) }
 
     suspend fun purgeOldTrash(retentionDays: Int = 30) =
-        notes.purgeTrashOlderThan(System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000)
+        deleteNotes { notes.trashedIds(System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000) }
+
+    private suspend fun deleteNotes(select: suspend () -> List<Long>) {
+        val (ids, paths) = db.writeTransaction {
+            val ids = select().distinct().filter { db.syncDao().note(it) != null }
+            val paths = ids.flatMap { id -> attachments.forNote(id).map { it.path } }
+            db.recordUserRemoval(Kind.NOTE, ids)
+            ids.chunked(900).forEach { notes.deleteForever(it) }
+            ids to paths
+        }
+        db.pruneMedia(paths)
+        if (ids.isNotEmpty()) onDeleted(ids)
+    }
 
     suspend fun setPinned(ids: List<Long>, pinned: Boolean) =
         notes.setPinned(ids, pinned, System.currentTimeMillis())
@@ -247,13 +253,13 @@ class NotesRepository(
     suspend fun notesWithReminders() = notes.notesWithReminders()
 
     /** Duplicates a note, its tag links and its attachment rows. */
-    suspend fun duplicate(id: Long): Long? {
-        val src = notes.getNote(id) ?: return null
+    suspend fun duplicate(id: Long): Long? = db.writeTransaction {
+        val src = notes.getNote(id) ?: return@writeTransaction null
         val now = System.currentTimeMillis()
         val newId = notes.insert(src.copy(id = 0, title = src.title + " (copy)", createdAt = now, updatedAt = now, position = now))
         tags.allCrossRefs().filter { it.noteId == id }.forEach { tags.link(NoteTagCrossRef(newId, it.tagId)) }
         attachments.forNote(id).forEach { attachments.insert(it.copy(id = 0, noteId = newId)) }
-        return newId
+        newId
     }
 
     /** Concatenates several notes into one, in the order given. */
@@ -327,22 +333,28 @@ class NotesRepository(
     suspend fun createFolder(name: String, parentId: Long?, colorArgb: Int = 0): Long =
         folders.insert(FolderEntity(name = name, parentId = parentId, colorArgb = colorArgb))
 
-    suspend fun renameFolder(folder: FolderEntity, name: String) = folders.update(folder.copy(name = name))
+    suspend fun renameFolder(folder: FolderEntity, name: String) =
+        folders.rename(folder.id, name, System.currentTimeMillis())
 
-    suspend fun updateFolder(folder: FolderEntity) = folders.update(folder)
+    suspend fun updateFolder(folder: FolderEntity) = db.writeTransaction {
+        val current = folders.getFolder(folder.id) ?: return@writeTransaction
+        folders.update(folder.copy(updatedAt = maxOf(System.currentTimeMillis(), current.updatedAt + 1)))
+    }
 
     /** Deletes a folder and every descendant, leaving their notes in "Uncategorised". */
-    suspend fun deleteFolderTree(rootId: Long) {
-        val all = folders.allFolders()
-        val doomed = mutableListOf(rootId)
-        var frontier = listOf(rootId)
+    suspend fun deleteFolderTree(rootId: Long) = db.writeTransaction {
+        val children = folders.allFolders().groupBy { it.parentId }
+        val doomed = mutableSetOf<Long>()
+        val frontier = ArrayDeque(listOf(rootId))
         while (frontier.isNotEmpty()) {
-            val next = all.filter { it.parentId in frontier }.map { it.id }
-            doomed += next
-            frontier = next
+            val id = frontier.removeFirst()
+            if (doomed.add(id)) children[id].orEmpty().forEach { frontier.add(it.id) }
         }
-        notes.detachFromFolders(doomed)
-        folders.deleteAll(doomed)
+        db.recordUserRemoval(Kind.FOLDER, doomed.toList())
+        doomed.toList().chunked(900).forEach { ids ->
+            notes.detachFromFolders(ids)
+            folders.deleteAll(ids)
+        }
     }
 
     /** Depth of a folder in the tree, used to enforce the nesting limit. */
@@ -373,7 +385,7 @@ class NotesRepository(
 
     private suspend fun touch(noteId: Long) = notes.touch(noteId, System.currentTimeMillis())
 
-    suspend fun addTagToNote(noteId: Long, name: String) {
+    suspend fun addTagToNote(noteId: Long, name: String) = db.writeTransaction {
         linkTag(noteId, name)
         touch(noteId)
     }
@@ -388,12 +400,15 @@ class NotesRepository(
         tags.link(NoteTagCrossRef(noteId, tagId))
     }
 
-    suspend fun removeTagFromNote(noteId: Long, tagId: Long) {
+    suspend fun removeTagFromNote(noteId: Long, tagId: Long) = db.writeTransaction {
         tags.unlink(noteId, tagId)
         touch(noteId)
     }
 
-    suspend fun deleteTag(tagId: Long) = tags.delete(tagId)
+    suspend fun deleteTag(tagId: Long) = db.writeTransaction {
+        tags.notesWithTag(tagId).forEach { touch(it) }
+        tags.delete(tagId)
+    }
 
     // ---- attachments -------------------------------------------------------
 
@@ -401,8 +416,9 @@ class NotesRepository(
 
     fun observeFirstPageImages(): Flow<List<AttachmentEntity>> = attachments.observeFirstPageImages()
 
-    suspend fun addAttachment(attachment: AttachmentEntity): Long =
+    suspend fun addAttachment(attachment: AttachmentEntity): Long = db.writeTransaction {
         attachments.insert(attachment).also { touch(attachment.noteId) }
+    }
 
     suspend fun attachmentsForNote(noteId: Long): List<AttachmentEntity> = attachments.forNote(noteId)
 
@@ -432,30 +448,22 @@ class NotesRepository(
                 require(edit is NotebookPageEdit.Insert && insertedImage.pageIndex == edit.index)
                 attachments.insert(insertedImage.copy(id = 0, noteId = noteId))
             }
-            // Duplicated notebooks can still use the same underlying media.
-            removed.filterNot { attachments.referencesPath(it) }
+            removed
         }
-        unused.forEach { path -> runCatching { File(path).delete() } }
+        db.pruneMedia(unused)
     }
 
-    suspend fun updateAttachment(attachment: AttachmentEntity) {
+    suspend fun updateAttachment(attachment: AttachmentEntity) = db.writeTransaction {
         attachments.update(attachment)
         touch(attachment.noteId)
     }
 
     suspend fun deleteAttachment(attachment: AttachmentEntity) {
-        attachments.delete(attachment.id)
-        touch(attachment.noteId)
-        if (attachments.allAttachments().none { it.path == attachment.path }) {
-            runCatching { java.io.File(attachment.path).delete() }
+        db.writeTransaction {
+            attachments.delete(attachment.id)
+            touch(attachment.noteId)
         }
-    }
-
-    private suspend fun removeAttachmentFiles(noteId: Long) {
-        val shared = attachments.allAttachments().filter { it.noteId != noteId }.map { it.path }.toSet()
-        attachments.forNote(noteId).filter { it.path !in shared }.forEach {
-            runCatching { java.io.File(it.path).delete() }
-        }
+        db.pruneMedia(listOf(attachment.path))
     }
 
     // ---- helpers -----------------------------------------------------------

@@ -62,10 +62,10 @@ interface NoteDao {
     suspend fun hasLockedNotes(): Boolean
 
     /** A picture or label changed: the note itself did not, but Drive has to see an edit. */
-    @Query("UPDATE notes SET updatedAt = :now WHERE id = :id")
+    @Query("UPDATE notes SET updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
     suspend fun touch(id: Long, now: Long)
 
-    @Query("UPDATE notes SET title = :title, updatedAt = :now WHERE id = :id")
+    @Query("UPDATE notes SET title = :title, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
     suspend fun rename(id: Long, title: String, now: Long)
 
     @Query("SELECT title FROM notes WHERE id = :id AND deletedAt IS NULL")
@@ -129,45 +129,41 @@ interface NoteDao {
     @Query("UPDATE notes SET deletedAt = :now WHERE id IN (:ids)")
     suspend fun moveToTrash(ids: List<Long>, now: Long)
 
-    @Query("UPDATE notes SET deletedAt = NULL, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE notes SET deletedAt = NULL, updatedAt = MAX(updatedAt + 1, :now) WHERE id IN (:ids)")
     suspend fun restore(ids: List<Long>, now: Long)
 
     @Query("DELETE FROM notes WHERE id IN (:ids)")
     suspend fun deleteForever(ids: List<Long>)
 
-    @Query("DELETE FROM notes WHERE deletedAt IS NOT NULL")
-    suspend fun emptyTrash()
+    @Query("SELECT id FROM notes WHERE deletedAt IS NOT NULL AND (:cutoff IS NULL OR deletedAt < :cutoff)")
+    suspend fun trashedIds(cutoff: Long?): List<Long>
 
-    /** Trash auto-purge, matching the source app's 30-day retention. */
-    @Query("DELETE FROM notes WHERE deletedAt IS NOT NULL AND deletedAt < :cutoff")
-    suspend fun purgeTrashOlderThan(cutoff: Long)
-
-    @Query("UPDATE notes SET pinned = :pinned, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE notes SET pinned = :pinned, updatedAt = MAX(updatedAt + 1, :now) WHERE id IN (:ids)")
     suspend fun setPinned(ids: List<Long>, pinned: Boolean, now: Long)
 
-    @Query("UPDATE notes SET archived = :archived, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE notes SET archived = :archived, updatedAt = MAX(updatedAt + 1, :now) WHERE id IN (:ids)")
     suspend fun setArchived(ids: List<Long>, archived: Boolean, now: Long)
 
-    @Query("UPDATE notes SET locked = :locked, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE notes SET locked = :locked, updatedAt = MAX(updatedAt + 1, :now) WHERE id IN (:ids)")
     suspend fun setLocked(ids: List<Long>, locked: Boolean, now: Long)
 
     /** Persists notebook sheet creation without waiting for the editor's debounced full save. */
     @Query(
         "UPDATE notes SET pageCount = :pageCount, pagesExplicitlyCreated = :explicit, " +
-            "updatedAt = :now WHERE id = :id"
+            "updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id"
     )
     suspend fun setPageState(id: Long, pageCount: Int, explicit: Boolean, now: Long)
 
-    @Query("UPDATE notes SET locked = 0, updatedAt = :now WHERE locked = 1")
+    @Query("UPDATE notes SET locked = 0, updatedAt = MAX(updatedAt + 1, :now) WHERE locked = 1")
     suspend fun unlockAll(now: Long)
 
-    @Query("UPDATE notes SET folderId = :folderId, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE notes SET folderId = :folderId, updatedAt = MAX(updatedAt + 1, :now) WHERE id IN (:ids)")
     suspend fun moveToFolder(ids: List<Long>, folderId: Long?, now: Long)
 
-    @Query("UPDATE notes SET colorArgb = :color, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE notes SET colorArgb = :color, updatedAt = MAX(updatedAt + 1, :now) WHERE id IN (:ids)")
     suspend fun setColor(ids: List<Long>, color: Int, now: Long)
 
-    @Query("UPDATE notes SET reminderAt = :at, updatedAt = :now WHERE id = :id")
+    @Query("UPDATE notes SET reminderAt = :at, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
     suspend fun setReminder(id: Long, at: Long?, now: Long)
 
     @Query("UPDATE notes SET folderId = NULL WHERE folderId IN (:folderIds)")
@@ -205,6 +201,12 @@ interface FolderDao {
     @Upsert
     suspend fun upsertAll(folders: List<FolderEntity>)
 
+    @Query("UPDATE folders SET name = :name, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
+    suspend fun rename(id: Long, name: String, now: Long)
+
+    @Query("UPDATE folders SET parentId = NULL, updatedAt = MAX(updatedAt + 1, :now) WHERE parentId = :id")
+    suspend fun detachChildren(id: Long, now: Long)
+
     @Query("DELETE FROM folders WHERE id IN (:ids)")
     suspend fun deleteAll(ids: List<Long>)
 }
@@ -226,6 +228,15 @@ interface TagDao {
 
     @Upsert
     suspend fun upsertAll(tags: List<TagEntity>)
+
+    @Query("SELECT noteId FROM note_tags WHERE tagId = :id")
+    suspend fun notesWithTag(id: Long): List<Long>
+
+    @Query("SELECT t.name FROM tags t INNER JOIN note_tags nt ON nt.tagId = t.id WHERE nt.noteId = :id ORDER BY t.name COLLATE NOCASE, t.name")
+    suspend fun namesForNote(id: Long): List<String>
+
+    @Query("DELETE FROM note_tags WHERE noteId = :id")
+    suspend fun unlinkAll(id: Long)
 
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun delete(id: Long)
@@ -285,10 +296,10 @@ data class FolderCount(val folderId: Long?, val count: Int)
 @Dao
 interface AttachmentDao {
 
-    @Query("SELECT * FROM attachments WHERE noteId = :noteId ORDER BY createdAt ASC")
+    @Query("SELECT * FROM attachments WHERE noteId = :noteId ORDER BY createdAt ASC, id ASC")
     fun observeForNote(noteId: Long): Flow<List<AttachmentEntity>>
 
-    @Query("SELECT * FROM attachments WHERE noteId = :noteId ORDER BY createdAt ASC")
+    @Query("SELECT * FROM attachments WHERE noteId = :noteId ORDER BY createdAt ASC, id ASC")
     suspend fun forNote(noteId: Long): List<AttachmentEntity>
 
     /** First-page images are used as the shelf preview for imported PDFs and placed page images. */
@@ -317,6 +328,9 @@ interface AttachmentDao {
 
     @Upsert
     suspend fun upsertAll(attachments: List<AttachmentEntity>)
+
+    @Query("SELECT DISTINCT path FROM attachments WHERE path NOT IN (SELECT path FROM sync_blobs)")
+    suspend fun unhashedPaths(): List<String>
 
     @Query("SELECT EXISTS(SELECT 1 FROM attachments WHERE path = :path)")
     suspend fun referencesPath(path: String): Boolean

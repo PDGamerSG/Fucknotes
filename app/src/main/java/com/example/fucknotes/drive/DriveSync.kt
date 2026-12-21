@@ -47,7 +47,7 @@ import java.util.UUID
  * when it changed since its last upload. "Restore from Drive" is the way back: it brings in
  * every note in the folder that is not already on this shelf.
  */
-class DriveSync(
+class DriveSync internal constructor(
     private val context: Context,
     private val db: AppDatabase,
     private val repo: NotesRepository,
@@ -121,12 +121,11 @@ class DriveSync(
     }
 
     suspend fun signOut() = mutex.withLock {
-        val token = auth.forget()
+        auth.forget()
         settings.clearDriveAccount()
         db.driveDao().clearFiles()
         db.driveDao().clearFolders()
         _status.value = Status()
-        if (token != null) api.revoke(token)
     }
 
     /** The app's folder in the Drive web app, once it exists. */

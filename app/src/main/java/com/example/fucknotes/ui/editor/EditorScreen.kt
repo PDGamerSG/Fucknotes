@@ -152,6 +152,12 @@ private fun EditorContent(
     val pdfProgress by viewModel.pdfProgress.collectAsStateWithLifecycle()
     pdfProgress?.let { com.example.fucknotes.ui.components.ProgressDialog("Exporting PDF", it) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.removed) {
+        if (state.removed) {
+            OpenTabs.forget(state.noteId)
+            onBack()
+        }
+    }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -184,7 +190,7 @@ private fun EditorContent(
     val inkStrokes = remember(viewModel) { { viewModel.strokes } }
     val shownInk = remember(viewModel) { { viewModel.shownStrokes } }
     val inkLoad = remember(viewModel) { { viewModel.inkLoad } }
-    val typedLasso = remember(viewModel) { com.example.fucknotes.ui.editor.ink.LassoState() }
+    val typedLasso = remember(viewModel, viewModel.contentVersion) { com.example.fucknotes.ui.editor.ink.LassoState() }
 
     var overflow by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
@@ -277,8 +283,8 @@ private fun EditorContent(
     }
 
     // The tab bar names notes by their title, and a note is usually named after it is started.
-    LaunchedEffect(state.noteId, state.title) {
-        OpenTabs.open(state.noteId, state.title.ifBlank { "Untitled" })
+    LaunchedEffect(state.noteId, state.title, state.removed) {
+        if (!state.removed) OpenTabs.open(state.noteId, state.title.ifBlank { "Untitled" })
     }
 
     // Going back to the shelf keeps the tab: a note stays open until its cross is tapped. Only a
@@ -462,6 +468,8 @@ private fun EditorContent(
                     canRedo = viewModel.canRedoInk,
                     pageCount = { viewModel.pageCount },
                     onStrokesFinished = viewModel::commitStrokes,
+                    contentVersion = viewModel.contentVersion,
+                    onWetInk = viewModel::setWetInk,
                     onShapeFinished = viewModel::commitShape,
                     onSelectShape = viewModel::selectShape,
                     onSketchyShapes = viewModel::setSketchyShapes,
@@ -565,6 +573,8 @@ private fun EditorContent(
                         ruleSpacingDp = state.ruleSpacingDp,
                         deskColor = MaterialTheme.brand.desk,
                         onStrokesFinished = viewModel::commitStrokes,
+                        contentVersion = viewModel.contentVersion,
+                        onWetInk = viewModel::setWetInk,
                         onErase = viewModel::eraseStrokes,
                         onToggleEraser = viewModel::toggleEraser,
                         modifier = Modifier.fillMaxSize(),

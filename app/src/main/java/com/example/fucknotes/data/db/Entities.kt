@@ -92,6 +92,7 @@ data class FolderEntity(
     val parentId: Long? = null,
     val colorArgb: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = createdAt,
 )
 
 @Entity(
@@ -155,4 +156,6 @@ data class AttachmentEntity(
     val pageY: Float = 0f,
     val pageWidth: Float = 0f,
     val pageHeight: Float = 0f,
+    /** Sync may reuse an existing file whose extension differs from the remote reference. */
+    val syncExtension: String? = null,
 )
