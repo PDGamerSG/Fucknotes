@@ -4,30 +4,28 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.fucknotes.document.ui.toolbar.Label
+import com.example.fucknotes.document.ui.EquationView
 import com.example.fucknotes.document.ui.toolbar.LocalEditorUi
 import com.example.fucknotes.document.ui.toolbar.LocalSkin
 import com.example.fucknotes.document.ui.toolbar.Skin
 
-/** The equation while it is typed, on one line. The page sets it properly once it is inserted. */
+/** The equation while it is typed, set the way the page will set it. */
 @Composable
 internal fun EquationPreview(latex: String, modifier: Modifier = Modifier) {
     val skin = LocalSkin.current
-    val font = LocalEditorUi.current.host.fonts.family("Cambria Math")
-    val text = remember(latex) { readableEquation(latex) }
-    Box(modifier.fillMaxWidth().height(58.dp).clip(Skin.control).background(skin.field).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
-        Label(text.ifEmpty { "x = (−b ± √(b²−4ac)) / 2a" }, style = skin.label.copy(fontFamily = font, fontSize = 19.sp, lineHeight = 28.sp),
-            color = if (text.isEmpty()) skin.muted.copy(alpha = 0.45f) else skin.text)
+    val empty = latex.isBlank()
+    Box(modifier.fillMaxWidth().heightIn(min = 58.dp, max = 160.dp).clip(Skin.control).background(skin.field).verticalScroll(rememberScrollState())
+        .horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+        EquationView(if (empty) "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}" else latex, LocalEditorUi.current.host.fonts, if (empty) skin.muted.copy(alpha = 0.45f) else skin.text, 19f)
     }
 }
 
@@ -46,7 +44,7 @@ private val SUPERS = "0123456789+-=()abcdefghijklmnoprstuvwxyz".zip("⁰¹²³�
 private val SUBS = PLAIN.zip("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜᵢⱼᵣᵤᵥᵦᵧᵨᵩᵪ").toMap()
 private val ACCENTS = mapOf("bar" to "\u0304", "hat" to "\u0302", "vec" to "\u20D7", "dot" to "\u0307", "ddot" to "\u0308", "tilde" to "\u0303", "overline" to "\u0305")
 
-/** LaTeX as a line of text a person can read. Half-typed source gives a half-finished line, never an error. */
+/** LaTeX as a line of text a person can read, for the keys of the form. Half-typed source gives a half-finished line, never an error. */
 internal fun readableEquation(latex: String): String = EquationReader(latex).run { read(null) }.replace(Regex(" {2,}(?! )"), " ").trim()
 
 private class EquationReader(private val source: String) {

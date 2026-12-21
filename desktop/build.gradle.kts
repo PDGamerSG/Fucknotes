@@ -123,3 +123,19 @@ tasks.register<JavaExec>("windowRun") {
     if (System.getProperty("os.name").startsWith("Mac")) jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
     args(providers.gradleProperty("phase").getOrElse("write"), layout.buildDirectory.dir("window-run").get().asFile.absolutePath)
 }
+
+tasks.register<JavaExec>("documentShots") {
+    group = "verification"
+    description = "Render the sample document's pages off-screen"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.document.DocumentShotsKt"
+    systemProperty("java.awt.headless", "true")
+    args(layout.buildDirectory.dir("document-shots").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("documentDemo") {
+    group = "application"
+    description = "Open the document editor alone with a sample document"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.document.DemoKt"
+}
