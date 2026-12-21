@@ -168,6 +168,8 @@ interface DocumentHost {
     suspend fun readClipboard(): ClipboardContent?
     suspend fun writeClipboard(content: ClipboardContent)
     val fonts: DocumentFonts
+    /** Keeps a picture that came with pasted web content, under the name the document uses for it. False when it could not. */
+    suspend fun storeImage(sha256: String, extension: String, bytes: ByteArray): Boolean = false
     /** The document's title, for the TITLE field. */
     val title: String
     val author: String
