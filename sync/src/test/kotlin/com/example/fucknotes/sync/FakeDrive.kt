@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
  * `./gradlew :sync:fakeDrive`.
  */
 class FakeDrive(port: Int = 0) : AutoCloseable {
-    class Stored(val id: String, var name: String, var description: String, val bytes: ByteArray)
+    class Stored(val id: String, var name: String, var description: String, val bytes: ByteArray, val createdAt: Long = System.currentTimeMillis())
     private class Folder {
         val files = LinkedHashMap<String, Stored>()
         /** File ids in the order they changed; the cursor is an index into it. */
@@ -79,7 +79,8 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
                 path == "/drive/v3/changes/startPageToken" -> exchange.reply(200, """{"startPageToken":"${folder.log.size}"}""")
                 path == "/drive/v3/changes" -> exchange.reply(200, changes(folder, query.getValue("pageToken").toInt()))
                 path == "/drive/v3/files" -> exchange.reply(200, buildJsonObject {
-                    put("files", buildJsonArray { folder.files.values.forEach { add(describe(it)) } })
+                    val since = query["q"]?.let { java.time.Instant.parse(it.substringAfter("'").substringBefore("'")).toEpochMilli() } ?: 0
+                    put("files", buildJsonArray { folder.files.values.filter { it.createdAt > since }.forEach { add(describe(it)) } })
                 }.toString())
                 path == "/upload/drive/v3/files" && query["uploadType"] == "resumable" -> {
                     val key = "u${nextId++}"
@@ -117,10 +118,14 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
         if (file.description.isNotEmpty()) put("description", file.description)
     }
 
+    /** Keeps the newest entries out of the change feed, the way the real one lags. */
+    @Volatile var feedLag = 0
+
     private fun changes(folder: Folder, from: Int): String = buildJsonObject {
-        put("newStartPageToken", folder.log.size.toString())
+        val upTo = maxOf(from, folder.log.size - feedLag)
+        put("newStartPageToken", upTo.toString())
         put("changes", buildJsonArray {
-            folder.log.drop(from).distinct().forEach { id ->
+            folder.log.subList(from, upTo).distinct().forEach { id ->
                 val file = folder.files[id]
                 add(buildJsonObject {
                     put("fileId", JsonPrimitive(id)); put("removed", file == null)

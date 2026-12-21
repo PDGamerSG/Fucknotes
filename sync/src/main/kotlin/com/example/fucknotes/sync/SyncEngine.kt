@@ -53,8 +53,12 @@ class SyncEngine(
     private val timing: Timing = Timing(),
 ) {
     data class Timing(
-        val pollMs: Long = 4_000,
-        val quietMs: Long = 2_000,
+        /** How often to look while things are changing, here or elsewhere. */
+        val pollMs: Long = 2_000,
+        /** How often once nothing has changed for [calmAfterMs]. */
+        val calmPollMs: Long = 5_000,
+        val calmAfterMs: Long = 120_000,
+        val quietMs: Long = 600,
         val maxWaitMs: Long = 10_000,
         val heartbeatMs: Long = 60_000,
         val maxBackoffMs: Long = 60_000,
@@ -75,6 +79,12 @@ class SyncEngine(
 
     /** Set when a pass left something for the next one: a busy note, a copy to fetch, a failure. */
     @Volatile private var unfinished = true
+
+    /** When something last had to be synced, in either direction. */
+    @Volatile private var lastActivity = System.currentTimeMillis()
+
+    /** True until the first pass after a full listing is done: the time to clear leftovers. */
+    private var tidying = true
 
     // ---- entry points ----------------------------------------------------------------------------
 
@@ -99,7 +109,8 @@ class SyncEngine(
                 edited.set(true)
                 (backoff * 2).coerceIn(timing.pollMs, timing.maxBackoffMs)
             }
-            if (withTimeoutOrNull(maxOf(timing.pollMs, backoff)) { edits.receive() } != null) {
+            val calm = System.currentTimeMillis() - lastActivity > timing.calmAfterMs
+            if (withTimeoutOrNull(maxOf(if (calm) timing.calmPollMs else timing.pollMs, backoff)) { edits.receive() } != null) {
                 // Wait for a pause in the writing, but not for ever.
                 withTimeoutOrNull(timing.maxWaitMs) {
                     while (withTimeoutOrNull(timing.quietMs) { edits.receive() } != null) { /* still writing */ }
@@ -154,6 +165,7 @@ class SyncEngine(
                 unfinished = false
                 reconcile()
             } while (unfinished && ++rounds < MAX_ROUNDS)
+            tidying = false
         }
         _status.update {
             it.copy(phase = SyncStatus.Phase.IDLE, message = "", done = 0, total = 0, lastSyncAt = System.currentTimeMillis())
@@ -168,6 +180,7 @@ class SyncEngine(
         _status.update { it.copy(heldBack = heldBack) }
         if (keys.isEmpty()) return
 
+        lastActivity = System.currentTimeMillis()
         val done = AtomicInteger()
         _status.update { it.copy(phase = SyncStatus.Phase.SYNCING, message = "", done = 0, total = keys.size) }
         suspend fun settleOne(key: Pair<Kind, String>) {
@@ -357,7 +370,13 @@ class SyncEngine(
         }
         if (distinct.size <= 1) return distinct.singleOrNull()
 
-        val versions = distinct.map { it to read(pass, it) }
+        // The usual case: the version this device has, and one written on top of it. Its writer is
+        // about to remove the old file, so there is no need to read it or to remove it as well.
+        val known = pass.items[kind to uid]?.base?.rev
+        val unread = distinct.filter { it.rev != known }.map { it to read(pass, it) }
+        val replaced = distinct.firstOrNull { head -> head.rev == known && unread.any { (_, revision) -> revision.ancestors.any { it.rev == head.rev } } }
+        replaced?.let { if (tidying) discard(it) else files.remove(it.file.id) }
+        val versions = (distinct - setOfNotNull(replaced)).map { it to read(pass, it) }
         val outdated = versions.filter { (head, _) ->
             versions.any { (other, revision) -> other !== head && revision.ancestors.any { it.rev == head.rev } }
         }

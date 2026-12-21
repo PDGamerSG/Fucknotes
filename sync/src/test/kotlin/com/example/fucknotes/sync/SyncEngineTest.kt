@@ -166,10 +166,10 @@ class SyncEngineTest {
         Unit
     }
 
-    @Test fun `an unchanged account costs one request per poll`() = runBlocking {
+    @Test fun `an unchanged account costs a couple of small requests`() = runBlocking {
         val a = Device("A"); a.store.put(note("n")); a.sync(); a.sync(); a.sync()
         val before = drive.requests; val applied = a.store.applied
-        a.sync(); assertTrue("${drive.requests - before}", drive.requests - before <= 2); assertEquals(applied, a.store.applied)
+        a.sync(); assertTrue("${drive.requests - before}", drive.requests - before <= 3); assertEquals(applied, a.store.applied)
     }
 
     @Test fun `a lost answer does not make a second note`() = runBlocking {
@@ -216,6 +216,7 @@ class SyncEngineTest {
         repeat(seeds) { seed ->
             val random = Random(seed)
             val devices = List(3) { Device("D$it", account = "fuzz$seed") }
+            drive.feedLag = seed % 4 * 2
             val written = mutableSetOf<String>()
             val deleted = mutableSetOf<String>()
             var clock = 10L
@@ -242,6 +243,7 @@ class SyncEngineTest {
                 }
             }
             drive.failures.clear()
+            drive.feedLag = 0
             repeat(4) { devices.forEach { it.sync() } }
             val first = devices[0].store.notes.associateBy { it.uid }.mapValues { it.value.hash() }
             devices.drop(1).forEach { assertEquals("seed $seed", first, it.store.notes.associateBy { n -> n.uid }.mapValues { n -> n.value.hash() }) }

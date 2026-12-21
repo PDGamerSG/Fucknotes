@@ -47,9 +47,14 @@ carried by file names, so one listing shows what changed without opening anythin
 
 ## Timing
 
-While an app is open it asks Drive for changes about every four seconds (one small request), and
-uploads two seconds after the last edit, or every ten during continuous writing. Android does one
-last pass when it goes to the background. Nothing runs while the app is closed.
+While an app is open it asks Drive for news every two seconds, or every five once nothing has
+changed for two minutes. Each time it makes two small requests at once: the change feed, which is
+complete but was measured running one to three seconds late, and a listing of files created in the
+last minute, which shows a new version at once. Local edits go up 0.6 s after the last one, or
+every ten seconds during continuous writing. Android does one last pass when it goes to the
+background. Nothing runs while the app is closed.
+
+`LiveDriveCheck` in the `:sync` tests measures this against the real Drive when given a token.
 
 ## Known limits
 

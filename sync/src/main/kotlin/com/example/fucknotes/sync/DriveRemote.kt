@@ -1,6 +1,8 @@
 package com.example.fucknotes.sync
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -20,6 +22,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -76,7 +79,25 @@ class DriveRemote(
         return RemoteStore.Listing(files, cursor)
     }
 
-    override suspend fun changesSince(cursor: String): RemoteStore.Delta {
+    /**
+     * The change feed is complete but runs about three seconds late; a listing shows a new file at
+     * once but says nothing of deletions. Asked together, they cost one round trip of waiting.
+     */
+    override suspend fun changesSince(cursor: String): RemoteStore.Delta = coroutineScope {
+        val recent = async { createdSince(serverNow() - RECENT_MS) }
+        val delta = feedSince(cursor)
+        val known = delta.changed.mapTo(HashSet()) { it.id } + delta.removedIds
+        delta.copy(changed = delta.changed + recent.await().filter { it.id !in known })
+    }
+
+    private suspend fun createdSince(time: Long): List<RemoteStore.RemoteFile> {
+        val query = enc("createdTime > '${Instant.ofEpochMilli(time)}'")
+        return json.decodeFromString<FileList>(
+            text("GET", "/drive/v3/files?spaces=$SPACE&pageSize=100&orderBy=createdTime%20desc&q=$query&fields=files($FIELDS)")
+        ).files.map { it.toRemote() }
+    }
+
+    private suspend fun feedSince(cursor: String): RemoteStore.Delta {
         val changed = LinkedHashMap<String, RemoteStore.RemoteFile>()
         val removed = LinkedHashSet<String>()
         var page = cursor
@@ -238,6 +259,8 @@ class DriveRemote(
         const val FIELDS = "id,name,description"
         const val JSON = "application/json; charset=UTF-8"
         const val BINARY = "application/octet-stream"
+        /** Longer than the change feed ever lags. */
+        const val RECENT_MS = 60_000L
         const val MULTIPART_LIMIT = 4 * 1024 * 1024
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 30_000
