@@ -31,6 +31,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(project(":sync", "fakes"))
+    testImplementation("org.jetbrains.compose.ui:ui-test-junit4:1.13.0")
     for (module in listOf("storage", "strokes", "nativeloader", "brush", "geometry")) {
         testImplementation("androidx.ink:ink-$module-jvm:1.1.0-alpha14")
     }
@@ -81,6 +82,10 @@ compose.desktop {
             packageVersion = "1.4.0"
             description = "Notebooks, documents and notes on all your devices"
             modules("java.net.http", "jdk.httpserver", "jdk.security.auth", "jdk.crypto.ec", "jdk.unsupported")
+            // The app offers itself for these; what opens them by default stays as it is.
+            fileAssociation("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "Word document")
+            fileAssociation("text/markdown", "md", "Markdown text")
+            fileAssociation("application/pdf", "pdf", "PDF document")
             macOS {
                 bundleID = "com.example.fucknotes.desktop"
                 iconFile.set(project.file("icons/fucknotes.icns"))

@@ -46,6 +46,20 @@ interface DocumentController {
     fun setZoom(zoom: Float)
     /** Gives the page the keyboard back after a menu or a dialog. */
     fun focusPage()
+
+    /** Something a shortcut or a click on the page asks the toolbar to open; null when there is nothing. */
+    val request: PageRequest? get() = null
+    /** Says that [request] was taken up, so that the same can be asked for again. */
+    fun requestHandled() {}
+}
+
+sealed interface PageRequest {
+    /** Ctrl or Cmd+K: the address of the selection, or of the link at the caret. */
+    data class Link(val address: String?, val text: String) : PageRequest
+    data class Find(val replace: Boolean) : PageRequest
+    data object Comment : PageRequest
+    /** Null asks for a new one; otherwise the selected one, which `InsertEquation` then replaces. */
+    data class Equation(val latex: String?) : PageRequest
 }
 
 data class DocumentStats(val words: Int = 0, val characters: Int = 0, val pages: Int = 1, val currentPage: Int = 1, val selectedWords: Int = 0)

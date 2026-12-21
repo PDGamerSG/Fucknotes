@@ -3,23 +3,25 @@ package com.example.fucknotes.desktop.edit
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.SystemFont
 import com.example.fucknotes.document.ui.DocumentFonts
+import com.example.fucknotes.document.ui.fonts.BundledFonts
 import org.jetbrains.skia.FontMgr
-import java.util.concurrent.ConcurrentHashMap
 
-/** The families a document can use: this computer's own. */
-internal val desktopFonts: DocumentFonts by lazy { SystemFonts() }
-
-private class SystemFonts : DocumentFonts {
-    override val families: List<String> = with(FontMgr.default) { List(familiesCount) { getFamilyName(it) } }
-        .filterNot { it.startsWith(".") }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
-    private val byName = families.associateBy { it.lowercase() }
-    private val loaded = ConcurrentHashMap<String, FontFamily>()
-
-    override fun family(name: String): FontFamily = loaded.getOrPut(name) { byName[name.trim().lowercase()]?.let(::systemFamily) ?: FontFamily.SansSerif }
+/** The families a document can use: the bundled ones, which every device has, and this computer's own after them. */
+internal val desktopFonts: DocumentFonts by lazy {
+    BundledFonts(
+        // Fonts with the same identity share one typeface, and a variable file holds every weight.
+        load = { path, weight, style -> Font("$path@${weight.weight}", { read(path) }, weight, style, FontVariation.Settings(weight, style)) },
+        systemFamilies = with(FontMgr.default) { List(familiesCount) { getFamilyName(it) } },
+        loadSystem = ::systemFamily,
+    )
 }
+
+private fun read(path: String): ByteArray = checkNotNull(BundledFonts::class.java.getResourceAsStream("/$path")) { "$path is missing" }.use { it.readBytes() }
 
 @OptIn(ExperimentalTextApi::class)
 internal fun systemFamily(name: String): FontFamily = FontFamily(
