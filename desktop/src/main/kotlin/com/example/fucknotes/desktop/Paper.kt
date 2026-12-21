@@ -191,11 +191,13 @@ internal class InkPage(
     }
 }
 
-internal fun DrawScope.rules(doc: NoteDoc, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) {
-    val style = doc.paperStyle
+internal fun DrawScope.rules(doc: NoteDoc, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) =
+    rules(doc.paperStyle, doc.lineSpacingDp, visible, origin, width, zoom, color)
+
+internal fun DrawScope.rules(style: String, spacing: Int, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) {
     if (style !in listOf("LINED", "GRID", "DOTTED")) return
     val dot = style == "DOTTED"
-    var pitch = doc.lineSpacingDp.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(2f) ?: 24f
+    var pitch = spacing.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(2f) ?: 24f
     if (dot) {
         pitch *= 1.77f
         if (width > pitch) pitch = width / round(width / pitch)

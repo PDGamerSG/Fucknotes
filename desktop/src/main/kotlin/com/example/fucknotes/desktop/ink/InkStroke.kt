@@ -118,6 +118,8 @@ internal class InkStroke private constructor(
             return InkStroke(geometry, 0f, 0f, argb, Source(lazyOf(inputs), text, null, 0.1f))
         }
 
+        fun stored(tool: InkTool, argb: Int): Int = forTool(tool.name, argb)
+
         private val Brushes = InkTool.entries.filter { it.isBrush }.map { it.name }.toSet()
 
         /** A highlighter is stored see-through. Limited rather than multiplied, so saving again never fades it. */

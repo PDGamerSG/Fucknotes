@@ -222,23 +222,31 @@ internal fun slidingWindow(batch: InkBatch): NibPath {
  */
 internal class PenNib(private val size: Float, private val stylus: Boolean, private val unitCm: Float) {
     private var done = 0
+    private var full = FloatArray(64)
+    private var thinned = 0
     private val eased = FloatArray(3)
     private val target = FloatArray(3)
 
-    /** Sets the width at every step, as if the pen lifted at the last. Steps before [settled] are final. */
+    /** Every step before this one has its last width, however the stroke goes on. */
+    val finished: Int get() = minOf(thinned, done)
+
+    /** Sets the width at every step, as if the pen lifted at the last. Steps before [settled] are there to stay. */
     fun shape(path: NibPath, state: FloatArray, settled: Int = path.size) {
         val saved = eased.copyOf()
         for (i in done until path.size) {
             if (i == settled) eased.copyInto(saved)
-            path.r[i] = size / 2f * width(state, i)
+            if (i >= full.size) full = full.copyOf(full.size * 2)
+            full[i] = size / 2f * width(state, i)
         }
         if (settled < path.size) saved.copyInto(eased)
         done = settled
+        for (i in thinned until path.size) path.r[i] = full[i]
         var remaining = 0f
         val taper = size * 3f
+        thinned = 0
         for (i in path.size - 1 downTo 0) {
             if (i < path.size - 1) remaining += hypot(path.x[i + 1] - path.x[i], path.y[i + 1] - path.y[i])
-            if (remaining >= taper) break
+            if (remaining >= taper) { thinned = i; break }
             path.r[i] *= 0.75f + 0.25f * remaining / taper
         }
     }
