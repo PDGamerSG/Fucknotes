@@ -43,13 +43,14 @@ class InkLayerTest {
         var scale = 1.5f
         var origin = Offset(0f, 100f)
         repeat(45) { round ->
+            var zoomed = false
             when (random.nextInt(6)) {
                 0 -> strokes = strokes + Samples.line(InkTool.HIGHLIGHTER, 0xFFFFDF43, 14f, random.nextInt(300).toFloat(), random.nextInt(900).toFloat(), 500f)
                 1 -> strokes = strokes.filter { random.nextInt(20) != 0 }
                 2 -> strokes = strokes.map { if (random.nextInt(30) == 0) it.moved(12f, 30f) else it }
                 3 -> strokes = strokes.map { if (random.nextInt(30) == 0) it.recolored(0xFF299B62.toInt()) else it }
                 4 -> origin = Offset(random.nextInt(200) / scale, random.nextInt(1200) / scale)
-                5 -> { scale = listOf(1f, 1.5f, 2f, 0.8f).random(random); origin = Offset((origin.x * scale).toInt() / scale, (origin.y * scale).toInt() / scale) }
+                5 -> { zoomed = true; scale = listOf(1f, 1.5f, 2f, 0.8f).random(random); origin = Offset((origin.x * scale).toInt() / scale, (origin.y * scale).toInt() / scale) }
             }
             val expected = pixels { canvas ->
                 canvas.translate(-origin.x * scale, -origin.y * scale)
@@ -58,8 +59,9 @@ class InkLayerTest {
             }
             layer.show(strokes, false)
             // A square that could not be made at once shows its strokes one by one, so even this first frame is right.
+            // Only after a zoom it is the old squares, stretched.
             val first = pixels { layer.draw(it, origin, scale, size, true) }
-            assertTrue("round $round, at once: ${different(expected, first)}", different(expected, first) <= FEW)
+            if (!zoomed) assertTrue("round $round, at once: ${different(expected, first)}", different(expected, first) <= FEW)
             repeat(4) { while (work.isNotEmpty()) work.removeFirst().run(); pixels { layer.draw(it, origin, scale, size, true) } }
             assertTrue(layer.complete)
             val last = pixels { layer.draw(it, origin, scale, size, true) }

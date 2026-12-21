@@ -13,11 +13,13 @@ import com.example.fucknotes.desktop.ReaderZoom
 import com.example.fucknotes.sync.NoteDoc
 import org.jetbrains.skia.Bitmap
 import java.io.File
+import java.lang.management.ManagementFactory
 import kotlin.math.sin
 
 /**
  * Times the reader and the editor on one very long notebook, in a window of 1440 by 900 on a sharp
- * screen that is drawn without a graphics card.
+ * screen that is drawn without a graphics card. Times are those the processor spent, so that other
+ * work on the machine does not count: for frames on the window's own thread, for opening on all.
  *
  * `write <file> <strokes>` makes the notebook, `reader <file>` and `editor <file>` measure. The
  * reader part uses nothing of the editor, so it also runs against older builds of the app.
@@ -36,6 +38,16 @@ internal fun main(args: Array<String>) {
     }
 }
 
+private val threads = ManagementFactory.getThreadMXBean()
+private val system = ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
+
+/** Milliseconds this thread worked on [action]. */
+private inline fun spent(action: () -> Unit): Double {
+    val start = threads.currentThreadCpuTime
+    action()
+    return (threads.currentThreadCpuTime - start) / 1e6
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 private class Bench(file: File) {
     private val note = file.readText().let { NoteDoc("bench", "Bench", "NOTEBOOK", pageCount = it.substringBefore('\n').toInt(), drawingJson = it.substringAfter('\n'),
@@ -46,10 +58,10 @@ private class Bench(file: File) {
 
     private fun frame(): Double {
         millis += 8
-        val start = System.nanoTime()
-        thread.run()
-        scene.render(millis * 1_000_000).close()
-        return (System.nanoTime() - start) / 1e6
+        return spent {
+            thread.run()
+            scene.render(millis * 1_000_000).close()
+        }
     }
 
     private fun send(type: PointerEventType, at: Offset, down: Boolean = false, wheel: Offset = Offset.Zero) =
@@ -69,20 +81,21 @@ private class Bench(file: File) {
 
     private fun open(what: String, content: @androidx.compose.runtime.Composable () -> Unit) {
         val start = System.nanoTime()
+        val work = system.processCpuTime
         scene = ImageComposeScene(2880, 1800, Density(2f), thread) { DesktopTheme(false) { content() } }
-        while (!inked()) Thread.sleep(2)
-        println("$what: open, first ink after %.0f ms".format((System.nanoTime() - start) / 1e6))
-        repeat(40) { frame(); Thread.sleep(8) }
+        while (!inked()) Thread.sleep(20)
+        println("$what: open, first ink after %.0f ms of work, %.0f ms on the clock".format((system.processCpuTime - work) / 1e6, (System.nanoTime() - start) / 1e6))
+        repeat(12) { frame(); Thread.sleep(30) }
     }
 
     private fun report(what: String, times: List<Double>) = times.sorted().let {
         println("$what: middle %.2f ms, 95%% below %.2f ms, worst %.2f ms".format(it[it.size / 2], it[it.size * 95 / 100], it.last()))
     }
 
-    /** A turn of the wheel before every frame, at the pace of a screen with 120 frames a second. */
-    private fun pan(what: String, notches: Float) = report(what, List(240) { i ->
-        send(PointerEventType.Scroll, Offset(1400f, 900f), wheel = Offset(0f, if (i < 200) notches else -notches))
-        frame().also { spent -> Thread.sleep((8 - spent).toLong().coerceIn(0, 8)) }
+    /** A turn of the wheel before every frame, down the page and back up. */
+    private fun pan(what: String, notches: Float) = report(what, List(90) { i ->
+        send(PointerEventType.Scroll, Offset(1400f, 900f), wheel = Offset(0f, if (i < 70) notches else -notches))
+        frame()
     })
 
     fun reader() {
@@ -98,31 +111,26 @@ private class Bench(file: File) {
         open("editor") { InkEditor(session, ReaderAssets(), ReaderZoom(), false, androidx.compose.ui.Modifier, ToolSettings(null), InkClipboard()) { desk = it } }
         pan("editor: pan slowly", 0.2f)
         pan("editor: pan fast", 3f)
-        repeat(60) { frame(); Thread.sleep(8) }
-        for (points in listOf(200, 3000)) {
+        repeat(20) { frame(); Thread.sleep(30) }
+        for (points in listOf(100, 1500)) {
             val events = ArrayList<Double>()
             val frames = ArrayList<Double>()
             fun at(i: Int) = Offset(700f + (i * 1.7f) % 1400, 700f + 200 * sin(i / 25f))
             send(PointerEventType.Move, at(0)); send(PointerEventType.Press, at(0), true)
             for (i in 1..points) {
-                val start = System.nanoTime()
-                send(PointerEventType.Move, at(i), true)
-                events.add((System.nanoTime() - start) / 1e6)
-                frames.add(frame())
+                events.add(spent { send(PointerEventType.Move, at(i), true) })
+                // Many reports of a mouse come between two frames.
+                if (i % 5 == 0) frames.add(frame())
             }
-            val start = System.nanoTime()
-            send(PointerEventType.Release, at(points))
-            println("editor: lifting the pen %.2f ms".format((System.nanoTime() - start) / 1e6))
+            println("editor: lifting the pen %.2f ms".format(spent { send(PointerEventType.Release, at(points)) }))
             report("editor: one point of $points, taking it in", events)
             report("editor: one point of $points, drawing the window", frames)
             report("editor: frames after lifting", List(30) { frame() })
         }
-        repeat(80) { frame(); Thread.sleep(16) }
+        repeat(30) { frame(); Thread.sleep(50) }
         val ink = desk.ink
         fun time(what: String, action: () -> Unit) {
-            val start = System.nanoTime()
-            action()
-            println("editor: $what %.2f ms".format((System.nanoTime() - start) / 1e6))
+            println("editor: $what %.2f ms".format(spent(action)))
         }
         ink.keeper.change(ink.state.copy(strokes = ink.state.strokes + Samples.line(InkTool.PEN, 0xFF171B23, 2.5f, 60f, 60f, 200f)))
         lateinit var save: InkKeeper.Save
@@ -133,7 +141,7 @@ private class Bench(file: File) {
         time("move all") { ink.nudge(Offset(1f, 0f)) }
         time("undo") { ink.undo() }
         time("add a page at the start") { ink.editPages(PageEdit.Insert(0)) }
-        report("editor: frames after a new first page", List(60) { frame() })
+        report("editor: frames after a new first page", List(20) { frame() })
         scene.close()
     }
 }

@@ -87,9 +87,9 @@ internal class InkLayer(private val workers: Executor = InkWorkers) {
         val start = commonStart(old, strokes)
         index = index.with(strokes)
         if (start == old.size) {
-            val added = strokes.subList(start, strokes.size)
+            val added = StrokeBlocks.Empty.with(strokes.subList(start, strokes.size))
             eachTile { level, tile ->
-                if (tile.shows == start && added.none { it.bounds?.overlaps(level.area(tile)) == true }) tile.shows = strokes.size
+                if (tile.shows == start && added.count(level.area(tile), 1) == 0) tile.shows = strokes.size
             }
             return
         }
@@ -101,11 +101,11 @@ internal class InkLayer(private val workers: Executor = InkWorkers) {
         val after = identitySet(come)
         val stayed = gone.filter { it in after }
         val moved = stayed.size != come.count { it in before } || stayed.zip(come.filter { it in before }).any { (a, b) -> a !== b }
-        val changed = if (moved) gone + come else gone.filter { it !in after } + come.filter { it !in before }
+        val changed = StrokeBlocks.Empty.with(if (moved) gone + come else gone.filter { it !in after } + come.filter { it !in before })
         eachTile { level, tile ->
             val area = level.area(tile)
             // A square that was still behind may lack any of the strokes, so it starts again too.
-            if (tile.shows == old.size && changed.none { it.bounds?.overlaps(area) == true }) tile.shows = strokes.size
+            if (tile.shows == old.size && changed.count(area, 1) == 0) tile.shows = strokes.size
             else { tile.shows = -1; tile.edition++ }
         }
     }
@@ -161,8 +161,11 @@ internal class InkLayer(private val workers: Executor = InkWorkers) {
                     if (tile.shows < index.strokes.size) vectors(canvas, target, scale, area, tile.shows)
                 } else {
                     complete = false
-                    val count = if (budget > 0) index.count(area, budget + 1) else Int.MAX_VALUE
-                    if (count <= budget) {
+                    val old = previous?.takeIf { covers(it, area) }
+                    val count = if (old == null && budget > 0) index.count(area, budget + 1) else Int.MAX_VALUE
+                    // Right after a zoom the old squares are a little soft, which no one sees in so short a time.
+                    if (old != null) stretched(canvas, old, area, target, scale, paint)
+                    else if (count <= budget) {
                         budget -= count
                         vectors(canvas, target, scale, area, 0)
                     } else if (image != null) canvas.drawImageRect(image, WHOLE, target, SMOOTH, paint, true)
@@ -188,6 +191,17 @@ internal class InkLayer(private val workers: Executor = InkWorkers) {
         canvas.scale(scale, scale)
         paintStrokes(canvas, index, area, dark, from)
         canvas.restore()
+    }
+
+    /** Whether the squares of [from] show all there is in [area]. */
+    private fun covers(from: Level, area: Rect): Boolean {
+        val side = SIDE / from.scale
+        for (y in floor(area.top / side).toInt()..floor(area.bottom / side).toInt())
+            for (x in floor(area.left / side).toInt()..floor(area.right / side).toInt()) {
+                val tile = from.tile(x, y)
+                if (tile.shows < index.strokes.size && index.count(from.area(tile), 1) > 0) return false
+            }
+        return true
     }
 
     private fun stretched(canvas: Canvas, from: Level, area: Rect, target: SkRect, scale: Float, paint: Paint) {
