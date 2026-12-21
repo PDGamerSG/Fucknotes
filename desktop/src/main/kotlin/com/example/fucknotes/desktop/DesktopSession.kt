@@ -1,0 +1,216 @@
+package com.example.fucknotes.desktop
+
+import com.example.fucknotes.sync.DeviceInfo
+import com.example.fucknotes.sync.DriveRemote
+import com.example.fucknotes.sync.RemoteStore
+import com.example.fucknotes.sync.SyncEngine
+import com.example.fucknotes.sync.sha256
+import com.github.javakeyring.Keyring
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import java.net.InetAddress
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryFlag
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
+
+internal val platform = System.getProperty("os.name").lowercase().let {
+    when {
+        it.startsWith("mac") -> "macos"
+        it.startsWith("windows") -> "windows"
+        else -> "linux"
+    }
+}
+
+internal fun dataDirectory(): Path {
+    System.getenv("FUCKNOTES_DATA_DIR")?.takeIf { it.isNotBlank() }?.let { return Path.of(it).toAbsolutePath() }
+    val home = Path.of(System.getProperty("user.home"))
+    return when (platform) {
+        "macos" -> home.resolve("Library/Application Support/Fucknotes")
+        "windows" -> (System.getenv("APPDATA")?.let { Path.of(it) } ?: home.resolve("AppData/Roaming")).resolve("Fucknotes")
+        else -> (System.getenv("XDG_DATA_HOME")?.let { Path.of(it) }?.takeIf { it.isAbsolute }
+            ?: home.resolve(".local/share")).resolve("fucknotes")
+    }
+}
+
+@Serializable
+internal data class SavedAccount(val email: String, val name: String, val inKeyring: Boolean)
+
+internal data class DesktopSession(
+    val account: RemoteStore.Account,
+    val device: DeviceInfo,
+    val store: FileLocalStore,
+    val engine: SyncEngine,
+    val cache: Path,
+    val saved: SavedAccount? = null,
+)
+
+internal class DesktopSessions(private val root: Path, val client: GoogleClient?) {
+    private val fakeUrl = System.getenv("FUCKNOTES_SYNC_URL")?.takeIf { it.isNotBlank() }
+    private val fakeToken = System.getenv("FUCKNOTES_SYNC_TOKEN")?.takeIf { it.isNotBlank() }
+    private val accountPath = root.resolve("account.json")
+    val testMode = fakeUrl != null && fakeToken != null
+
+    suspend fun restore(): DesktopSession? = withContext(Dispatchers.IO) {
+        if (testMode) {
+            val remote = DriveRemote(DriveRemote.Tokens { checkNotNull(fakeToken) }, checkNotNull(fakeUrl))
+            return@withContext open(RemoteStore.Account("", "Test Drive"), remote, "test-" + sha256(fakeUrl + fakeToken))
+        }
+        val config = client ?: return@withContext null
+        val saved = runCatching { desktopJson.decodeFromString<SavedAccount>(Files.readString(accountPath)) }.getOrNull()
+            ?: return@withContext null
+        val vault = RefreshVault(root, saved.email)
+        val refresh = vault.read(saved.inKeyring)?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val tokens = GoogleTokens(GoogleOAuth(config), refresh)
+        tokens.saveRefresh = { vault.update(saved.inKeyring, it) }
+        open(RemoteStore.Account(saved.email, saved.name), DriveRemote(tokens), accountKey(saved.email), saved)
+    }
+
+    suspend fun signIn(): DesktopSession = withContext(Dispatchers.IO) {
+        val oauth = GoogleOAuth(checkNotNull(client))
+        val grant = oauth.signIn()
+        val refresh = grant.refresh ?: throw RemoteStore.SignInRequired("Google did not grant offline access. Try signing in again.")
+        val tokens = GoogleTokens(oauth, refresh, grant)
+        val remote = DriveRemote(tokens)
+        val account = remote.account()
+        require(account.email.isNotBlank()) { "Google did not identify the Drive account." }
+        // Partition cached libraries by Drive account, even if the user kept their local copies.
+        val session = open(account, remote, accountKey(account.email))
+        val previous = runCatching { desktopJson.decodeFromString<SavedAccount>(Files.readString(accountPath)) }.getOrNull()
+        val vault = RefreshVault(root, account.email)
+        val sameAccount = previous?.takeIf { accountKey(it.email) == accountKey(account.email) }
+        val inKeyring = vault.save(refresh)
+        val saved = SavedAccount(account.email, account.name, inKeyring)
+        writeAtomically(accountPath, desktopJson.encodeToString(saved))
+        if (previous != null && (sameAccount == null || previous.inKeyring != inKeyring)) {
+            runCatching { RefreshVault(root, previous.email).remove(previous.inKeyring) }
+        }
+        tokens.saveRefresh = { vault.update(inKeyring, it) }
+        session.copy(saved = saved)
+    }
+
+    suspend fun signOut(session: DesktopSession) = withContext(Dispatchers.IO) {
+        session.saved?.let {
+            val vault = RefreshVault(root, it.email)
+            vault.remove(it.inKeyring)
+            // An unavailable OS vault can leave an old copy behind after a fallback sign-in.
+            runCatching { vault.remove(!it.inKeyring) }
+        }
+        Files.deleteIfExists(accountPath)
+    }
+
+    suspend fun removeCopies(session: DesktopSession) = withContext(Dispatchers.IO) {
+        if (!Files.exists(session.cache)) return@withContext
+        // walkFileTree does not follow symlinks out of the account's cache.
+        Files.walkFileTree(session.cache, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.delete(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: java.io.IOException?): FileVisitResult {
+                if (exc != null) throw exc
+                Files.delete(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
+        Unit
+    }
+
+    private fun open(account: RemoteStore.Account, remote: DriveRemote, key: String, saved: SavedAccount? = null): DesktopSession {
+        Files.createDirectories(root)
+        val idPath = root.resolve("device-id")
+        val id = if (Files.isRegularFile(idPath)) Files.readString(idPath).trim() else UUID.randomUUID().toString().also {
+            writeAtomically(idPath, it)
+        }
+        val name = System.getenv("COMPUTERNAME") ?: System.getenv("HOSTNAME")
+            ?: runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrDefault("Desktop")
+        val device = DeviceInfo(id, name, platform, appVersion = "1.2.1")
+        val cache = root.resolve("libraries").resolve(key)
+        val store = FileLocalStore(cache)
+        return DesktopSession(account, device, store, SyncEngine(store, remote, device, canWrite = false), cache, saved)
+    }
+
+    private fun accountKey(email: String) = sha256(email.trim().lowercase())
+}
+
+/** The fallback uses owner-only Unix permissions or their Windows ACL equivalent. */
+private class RefreshVault(root: Path, email: String) {
+    private val directory = root.resolve("credentials")
+    private val key = sha256(root.toAbsolutePath().normalize().toString() + "\n" + email.trim().lowercase())
+    private val file = directory.resolve("refresh-$key")
+    private val permissions = PosixFilePermissions.fromString("rw-------")
+    private val service = "com.example.fucknotes.desktop"
+
+    fun read(inKeyring: Boolean): String? = if (inKeyring) {
+        Keyring.create().use { it.getPassword(service, key) }
+    } else {
+        if (Files.isRegularFile(file)) {
+            restrictFallback()
+            Files.readString(file)
+        } else null
+    }
+
+    fun save(token: String): Boolean {
+        val stored = try {
+            Keyring.create().use { it.setPassword(service, key, token) }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
+        }
+        if (!stored) writeFallback(token)
+        return stored
+    }
+
+    fun update(inKeyring: Boolean, token: String) {
+        if (inKeyring) Keyring.create().use { it.setPassword(service, key, token) }
+        else writeFallback(token)
+    }
+
+    fun remove(inKeyring: Boolean) {
+        if (inKeyring) Keyring.create().use { it.deletePassword(service, key) }
+        else Files.deleteIfExists(file)
+    }
+
+    private fun writeFallback(token: String) {
+        if (platform == "windows") {
+            Files.createDirectories(directory)
+            restrictFallback()
+            writeAtomically(file, token)
+            restrictFallback()
+        } else {
+            Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+            restrictFallback()
+            writeAtomically(file, token, permissions)
+        }
+    }
+
+    private fun restrictFallback() {
+        if (platform == "windows") {
+            for (path in listOf(directory, file).filter(Files::exists)) {
+                val view = checkNotNull(Files.getFileAttributeView(path, AclFileAttributeView::class.java))
+                val acl = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(view.owner)
+                    .setPermissions(AclEntryPermission.entries.toSet())
+                if (path == directory) acl.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
+                view.acl = listOf(acl.build())
+            }
+        } else {
+            Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"))
+            if (Files.exists(file)) Files.setPosixFilePermissions(file, permissions)
+        }
+    }
+}
