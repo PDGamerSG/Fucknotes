@@ -1,4 +1,7 @@
-# Google Drive sync
+# PDF copies in Google Drive
+
+This is the optional one-way PDF export. Sync between devices is described in
+`docs/superpowers/specs/2026-12-21-device-sync-design.md`.
 
 Written on 2026-10-22. The code is complete and compiles; it has **not** been run against a
 real Google account yet, because the OAuth client has to be registered first (below) and the

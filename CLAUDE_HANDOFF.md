@@ -1,5 +1,29 @@
 # Claude handoff: Fucknotes editor and tablet work
 
+## Device sync and the desktop app: 1.3.0, 2026-12-22
+
+Design and rules: `docs/superpowers/specs/2026-12-21-device-sync-design.md`. In short:
+
+- `:sync` is plain JVM code shared by Android and desktop: `SyncEngine` (passes, conflicts, device
+  list), `Merge`, `DriveRemote` (hidden Drive folder, scope `drive.appdata`), `Docs` (what travels).
+- Android: `sync/RoomLocalStore`, `sync/SyncService`, `sync/OpenNotes`. An editor reports unsaved
+  work through `OpenNotes`, and every content change in `EditorViewModel` goes through `editContent`
+  or `editSelection`. A new kind of edit must too, or a sync can overwrite it. Deletions spread only
+  through `recordUserRemoval`; never delete note rows another way.
+- `:desktop` is a view-only Compose Desktop app with its own ink decoder and renderer, because
+  androidx.ink has no Windows library. `./gradlew :desktop:packageDmg` builds the Mac installer.
+  `.github/workflows/desktop.yml` builds Windows and Linux; it has not been run yet.
+- Private use: the Google project (`scenic-reason-518418-j7`) stays in Testing mode with the owner's
+  account as test user, so Google ends each sign-in after seven days. Desktop client id and secret
+  are in the gitignored `local.properties` (`google.desktop.clientId`, `google.desktop.clientSecret`).
+- Try it without Google: `./gradlew :sync:fakeDrive`, then a debug build with
+  `adb shell am start -n com.example.fucknotes/.MainActivity --es sync_url http://10.0.2.2:8099 --es sync_token me`
+  (clear with `--ez sync_clear true`), and the desktop app with `FUCKNOTES_SYNC_URL`,
+  `FUCKNOTES_SYNC_TOKEN` and `FUCKNOTES_DATA_DIR`.
+- `SYNC_SEEDS=250 ./gradlew :sync:test` runs the random three-device test at length. Run it after any
+  change to the engine.
+- The visible-folder PDF export (`docs/drive-sync.md`) is a separate, optional feature.
+
 ## Single shape outlines — 2026-11-13
 
 The owner's next tablet check caught doubled outlines in the default hand-drawn style. The
