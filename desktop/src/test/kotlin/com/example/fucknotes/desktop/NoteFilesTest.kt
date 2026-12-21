@@ -1,5 +1,6 @@
 package com.example.fucknotes.desktop
 
+import androidx.compose.ui.ImageComposeScene
 import com.example.fucknotes.desktop.files.FileDialogs
 import com.example.fucknotes.desktop.files.NoteFiles
 import com.example.fucknotes.desktop.files.readDocument
@@ -15,6 +16,7 @@ import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -27,6 +29,9 @@ class NoteFilesTest {
     @get:Rule val temp = TemporaryFolder()
     private val library by lazy { Library(FileLocalStore(temp.newFolder().toPath())) }
     private val files by lazy { NoteFiles(library, FileDialogs { null }, "Alex", CoroutineScope(Dispatchers.Default)) }
+
+    @Before
+    fun startGraphics() = ImageComposeScene(1, 1).close()
 
     private fun notebook() = NoteDoc("n", title = "Tides", type = "NOTEBOOK", paperStyle = "GRID", colorArgb = 0xffEDF3EC.toInt(), lineColorArgb = 0xffA9C8F0.toInt(),
         drawingJson = desktopJson.encodeToString(StoredInk(strokes = tideStudy(0) + tideStudy(842))), pageCount = 2, pagesExplicitlyCreated = true)
@@ -78,7 +83,7 @@ class NoteFilesTest {
         val bad = Files.writeString(folder.resolve("c.png"), "not a picture")
         val odd = Files.writeString(folder.resolve("d.xyz"), "?")
         val broken = Files.writeString(folder.resolve("e.pdf"), "%PDF-1.4 nothing")
-        val read = files.import(good + bad + odd + broken, null, emptyList()) {}
+        val read = files.import(good + listOf(bad, odd, broken), null, emptyList()) {}
         val note = checkNotNull(library.read(read.notes.single()))
         assertEquals(2, note.pageCount)
         assertEquals(3, read.warnings.size)

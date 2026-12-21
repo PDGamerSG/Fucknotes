@@ -55,17 +55,17 @@ internal suspend fun fillSampleLibrary(store: FileLocalStore, now: Long) {
 }
 
 internal fun sampleReport(): RichDocument {
-    fun text(text: String, style: String = "normal", format: ParagraphFormat = ParagraphFormat(style = style), spans: List<Span> = emptyList()) = Paragraph(text = text, format = format, spans = spans)
+    fun text(text: String, style: String = "Normal", format: ParagraphFormat = ParagraphFormat(style = style), spans: List<Span> = emptyList()) = Paragraph(text = text, format = format, spans = spans)
     val body = "The survey ran over three mornings in the week of the spring tide. High water came forty minutes later than the table says, and the gauge at the east jetty reads eleven centimetres low."
     fun row(vararg cells: String, bold: Boolean = false) = TableRow(cells.map { TableCell(blocks = listOf(text(it, spans = if (bold) listOf(Span(0, it.length, CharFormat(bold = true))) else emptyList()))) })
     return RichDocument(blocks = listOf(
-        text("Harbour survey report", "title"),
-        text("West shore, spring tide", "subtitle"),
-        text("What we found", "heading1"),
+        text("Harbour survey report", "Title"),
+        text("West shore, spring tide", "Subtitle"),
+        text("What we found", "Heading 1"),
         text(body, spans = listOf(Span(56, 67, CharFormat(bold = true)), Span(body.indexOf("eleven"), body.indexOf(" low"), CharFormat(highlight = 0xFFFFF1B8.toInt())))),
-        text("Readings", "heading2"),
+        text("Readings", "Heading 2"),
         TableBlock(columns = listOf(150f, 150f, 150f), rows = listOf(row("Station", "High water", "Level", bold = true), row("East jetty", "09:12", "4.31 m"), row("West cove", "09:20", "4.44 m"), row("Lock gate", "09:31", "4.40 m"))),
-        text("Next steps", "heading2"),
+        text("Next steps", "Heading 2"),
         text("Move the painted gauge by eleven centimetres.", format = ParagraphFormat(list = ListItem(ListKind.NUMBER))),
         text("Repeat the readings at the next neap tide.", format = ParagraphFormat(list = ListItem(ListKind.NUMBER))),
         text("Send the corrected table to the harbour office.", format = ParagraphFormat(list = ListItem(ListKind.NUMBER))),

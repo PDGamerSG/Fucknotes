@@ -94,7 +94,7 @@ private fun General(desk: Desk) {
             for (accent in Accent.entries) Swatch(if (dark) accent.dark else accent.light, accent.label, settings.accent == accent, size = 22.dp) { desk.settings.update { copy(accent = accent) } }
         }
     }
-    Setting("Less motion", "Panels and lists appear without moving. Also on when your system asks for it.") { Switch(settings.lessMotion, "Less motion") { desk.settings.update { copy(lessMotion = it) } } }
+    Setting("Less motion", "Panels and lists appear without moving. Your system can ask for this too.") { Switch(settings.lessMotion, "Less motion") { desk.settings.update { copy(lessMotion = it) } } }
     Divider()
     Setting("Saving", "Every change is saved on this computer within half a second of a pause, and when you switch notes or quit. There is nothing to press.") {}
     Setting("Passcode for locked notes", if (settings.passcode.isEmpty()) "Asked for the first time you lock a note here." else "Opens notes that were locked on this computer.") {

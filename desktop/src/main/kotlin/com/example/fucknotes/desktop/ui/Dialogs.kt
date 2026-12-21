@@ -81,8 +81,9 @@ internal fun Dialogs(desk: Desk, account: @Composable () -> Unit) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
             DialogPanel(dialog.title, dialog.message, buttons = {
-                PushButton("Cancel", onClick = { close() })
-                PushButton(dialog.action, Modifier.focusRequester(focus), if (dialog.danger) Emphasis.DANGER else Emphasis.PRIMARY) { close(); dialog.run() }
+                // What cannot be taken back needs a hand on its own button, not only the Enter key.
+                PushButton("Cancel", if (dialog.danger) Modifier.focusRequester(focus) else Modifier, onClick = { close() })
+                PushButton(dialog.action, if (dialog.danger) Modifier else Modifier.focusRequester(focus), if (dialog.danger) Emphasis.DANGER else Emphasis.PRIMARY) { close(); dialog.run() }
             })
         }
         is DeskDialog.Passcode -> key(dialog) { PasscodeDialog(desk, dialog, { close() }) }

@@ -1,0 +1,267 @@
+package com.example.fucknotes.desktop.run
+
+import com.example.fucknotes.desktop.coastPicture
+import com.example.fucknotes.desktop.dataDirectory
+import com.example.fucknotes.desktop.desktopJson
+import com.example.fucknotes.desktop.platform
+import com.example.fucknotes.sync.NoteDoc
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.jetbrains.skiko.SkiaLayer
+import java.awt.Component
+import java.awt.Container
+import java.awt.EventQueue
+import java.awt.Point
+import java.awt.Toolkit
+import java.awt.Window
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
+import java.awt.dnd.DnDConstants
+import java.awt.dnd.DropTarget
+import java.awt.dnd.DropTargetDropEvent
+import java.awt.dnd.DropTargetDragEvent
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
+import java.awt.event.WindowEvent
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.swing.JFrame
+import javax.swing.JMenu
+import javax.swing.JMenuItem
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.system.exitProcess
+
+/**
+ * Starts the real app in its real window and works in it the way a person would, with events made
+ * inside this process: `write` makes notes and quits at once after the last letter, `again` opens the
+ * same library, `other` a second computer on the same account. Each looks at the files afterwards.
+ *
+ * Run it with FUCKNOTES_DATA_DIR in a scratch folder and FUCKNOTES_SYNC_URL at `:sync:fakeDrive`.
+ */
+fun main(args: Array<String>) {
+    val output = Files.createDirectories(Path.of(args[1]))
+    val root = dataDirectory()
+    val began = System.nanoTime()
+    Runtime.getRuntime().addShutdownHook(thread(start = false) { if (args[0] == "write") check("quit saved the last letters", saved(root).any { it.title == "Window" && it.body.endsWith("last words") }) })
+    thread(isDaemon = true) {
+        try {
+            val run = WindowRun(output)
+            println("window up after ${(System.nanoTime() - began) / 1_000_000} ms")
+            when (args[0]) {
+                "write" -> keepingClipboard { run.write(root) }
+                "again" -> run.again(root)
+                "other" -> run.other(root)
+            }
+            run.quit()
+        } catch (error: Throwable) {
+            error.printStackTrace()
+            exitProcess(1)
+        }
+    }
+    // By its name, as the packaged app does: the test tools of this module have entry points like it.
+    Class.forName("com.example.fucknotes.desktop.MainKt").getMethod("main", Array<String>::class.java).invoke(null, emptyArray<String>())
+}
+
+/** The clipboard belongs to whoever sits at this computer: words or a picture on it are put back. */
+private fun keepingClipboard(work: () -> Unit) {
+    val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+    val flavor = listOf(DataFlavor.stringFlavor, DataFlavor.imageFlavor).firstOrNull { runCatching { clipboard.isDataFlavorAvailable(it) }.getOrDefault(false) }
+    val before = flavor?.let { runCatching { clipboard.getData(it) }.getOrNull() }
+    try {
+        work()
+    } finally {
+        if (flavor != null && before != null) clipboard.setContents(object : Transferable {
+            override fun getTransferDataFlavors() = arrayOf(flavor)
+            override fun isDataFlavorSupported(asked: DataFlavor) = asked == flavor
+            override fun getTransferData(asked: DataFlavor): Any = if (asked == flavor) before else throw UnsupportedFlavorException(asked)
+        }, null)
+    }
+}
+
+private fun check(what: String, right: Boolean) = println((if (right) "ok      " else "FAILED  ") + what)
+
+/** What is on the disk now, read as another program would. */
+private fun saved(root: Path): List<NoteDoc> = Files.walk(root.resolve("libraries")).use { all ->
+    all.filter { it.parent.fileName.toString() == "items" && it.fileName.toString().endsWith(".json") }.toList()
+}.mapNotNull { file -> runCatching { desktopJson.parseToJsonElement(Files.readString(file)) }.getOrNull() }
+    .mapNotNull { json -> findNote(json) }
+
+private fun findNote(json: kotlinx.serialization.json.JsonElement): NoteDoc? {
+    val fields = json as? kotlinx.serialization.json.JsonObject ?: return null
+    if ("type" in fields && "body" in fields || "paperStyle" in fields) runCatching { return desktopJson.decodeFromJsonElement(NoteDoc.serializer(), json) }
+    return fields.values.firstNotNullOfOrNull { findNote(it) }
+}
+
+private class WindowRun(private val output: Path) {
+    private val window: JFrame = await("a window") { Window.getWindows().filterIsInstance<JFrame>().firstOrNull { it.isShowing } }
+    private val layer: SkiaLayer = await("its canvas") { find<SkiaLayer>(window) }
+    private val canvas: Component = layer.canvas
+
+    private fun <T : Any> await(what: String, seconds: Int = 60, look: () -> T?): T {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
+        while (System.nanoTime() < end) { look()?.let { return it }; Thread.sleep(30) }
+        error("Waited in vain for $what")
+    }
+    private inline fun <reified T> find(from: Container): T? = all(from).filterIsInstance<T>().firstOrNull()
+    private fun all(from: Container): Sequence<Component> = sequence { for (c in from.components) { yield(c); if (c is Container) yieldAll(all(c)) } }
+
+    private fun post(event: () -> java.awt.AWTEvent) = EventQueue.invokeAndWait { event().let { (it.source as Component).dispatchEvent(it) } }
+
+    fun type(text: String) {
+        for (letter in text) {
+            post { KeyEvent(canvas, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, KeyEvent.getExtendedKeyCodeForChar(letter.code), letter) }
+            post { KeyEvent(canvas, KeyEvent.KEY_TYPED, System.currentTimeMillis(), 0, KeyEvent.VK_UNDEFINED, letter) }
+            post { KeyEvent(canvas, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0, KeyEvent.getExtendedKeyCodeForChar(letter.code), letter) }
+        }
+    }
+
+    fun key(code: Int, command: Boolean = false) {
+        val held = if (!command) 0 else if (platform == "macos") InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+        for (id in listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) post { KeyEvent(canvas, id, System.currentTimeMillis(), held, code, if (code == KeyEvent.VK_ENTER) '\n' else KeyEvent.CHAR_UNDEFINED) }
+        Thread.sleep(150)
+    }
+
+    private fun mouse(id: Int, x: Int, y: Int, down: Boolean) =
+        post { MouseEvent(canvas, id, System.currentTimeMillis(), if (down) InputEvent.BUTTON1_DOWN_MASK else 0, x, y, if (id == MouseEvent.MOUSE_MOVED) 0 else 1, false, if (id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_DRAGGED) 0 else MouseEvent.BUTTON1) }
+
+    fun click(x: Int, y: Int) { mouse(MouseEvent.MOUSE_MOVED, x, y, false); mouse(MouseEvent.MOUSE_PRESSED, x, y, true); mouse(MouseEvent.MOUSE_RELEASED, x, y, false); Thread.sleep(250) }
+
+    fun stroke(points: List<Point>) {
+        mouse(MouseEvent.MOUSE_MOVED, points[0].x, points[0].y, false)
+        mouse(MouseEvent.MOUSE_PRESSED, points[0].x, points[0].y, true)
+        for (p in points.drop(1)) { mouse(MouseEvent.MOUSE_DRAGGED, p.x, p.y, true); Thread.sleep(4) }
+        mouse(MouseEvent.MOUSE_RELEASED, points.last().x, points.last().y, false)
+    }
+
+    /** Picks an item from the menu bar, by the names on the way to it. */
+    fun menu(vararg path: String) {
+        val item = await("the menu ${path.toList()}") {
+            var items: List<JMenuItem> = window.jMenuBar?.let { bar -> List(bar.menuCount) { bar.getMenu(it) } }.orEmpty()
+            path.forEachIndexed { i, name ->
+                val next = items.firstOrNull { it.text == name } ?: return@await null
+                if (i == path.lastIndex) return@await next.takeIf { it.isEnabled }
+                items = (next as JMenu).menuComponents.filterIsInstance<JMenuItem>()
+            }
+            null
+        }
+        EventQueue.invokeAndWait { item.doClick(0) }
+        Thread.sleep(400)
+    }
+
+    fun picture(name: String) {
+        Thread.sleep(500)
+        val bitmap = await("a picture of the window") { var shot: org.jetbrains.skia.Bitmap? = null; EventQueue.invokeAndWait { shot = layer.screenshot() }; shot }
+        Files.write(output.resolve("$name.png"), checkNotNull(Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.PNG)).bytes)
+    }
+
+    private fun drop(files: List<File>, at: Point) {
+        val target: DropTarget = await("a drop target") { (all(window.rootPane) + window).firstNotNullOfOrNull { it.dropTarget } }
+        val dropped = object : Transferable {
+            override fun getTransferDataFlavors() = arrayOf(DataFlavor.javaFileListFlavor)
+            override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.javaFileListFlavor
+            override fun getTransferData(flavor: DataFlavor): Any = if (isDataFlavorSupported(flavor)) files else throw UnsupportedFlavorException(flavor)
+        }
+        EventQueue.invokeAndWait {
+            target.dragEnter(object : DropTargetDragEvent(target.dropTargetContext, at, DnDConstants.ACTION_COPY, DnDConstants.ACTION_COPY) {
+                override fun getTransferable() = dropped
+                override fun acceptDrag(action: Int) = Unit
+                override fun rejectDrag() = Unit
+            })
+            target.drop(object : DropTargetDropEvent(target.dropTargetContext, at, DnDConstants.ACTION_COPY, DnDConstants.ACTION_COPY) {
+                override fun getTransferable() = dropped
+                override fun acceptDrop(action: Int) = Unit
+                override fun rejectDrop() = Unit
+                override fun dropComplete(success: Boolean) = Unit
+            })
+        }
+    }
+
+    private fun wave(left: Int, top: Int) = List(60) { Point(left + it * 5, top + (30 * sin(it / 7.0)).roundToInt()) }
+
+    fun write(root: Path) {
+        menu("File", "New text note")
+        type("Hello from the window")
+        await("the note on the disk", 10) { saved(root).firstOrNull { it.body == "Hello from the window" } }
+        check("a text note is written half a second after the last letter", true)
+
+        menu("File", "New notebook…")
+        type("Waves")
+        picture("dialog")
+        key(KeyEvent.VK_ENTER)
+        Thread.sleep(2_000)
+        val middle = window.width - (window.width - 520) / 2
+        stroke(wave(middle - 150, 330))
+        stroke(wave(middle - 150, 430))
+        menu("Go", "Previous note")
+        menu("Go", "Next note")
+        check("ink is saved when the note is left", saved(root).any { it.title == "Waves" && it.drawingJson.length > 200 })
+        Thread.sleep(1_500)
+        picture("notebook")
+
+        menu("File", "New document")
+        Thread.sleep(2_500)
+        type("Words in a document")
+        key(KeyEvent.VK_ENTER)
+        val sea = Files.write(output.resolve("sea.png"), coastPicture(600, 360)).toFile()
+        drop(listOf(sea), Point(middle, 400))
+        await("the picture in the document", 15) { saved(root).firstOrNull { it.type == "DOCUMENT" && it.media.size == 1 && it.body.startsWith("Words in a document") } }
+        check("a dropped picture is in the document", true)
+        Thread.sleep(1_500)
+        picture("document")
+
+        menu("File", "New text note")
+        drop(listOf(sea), Point(middle, 400))
+        await("the picture in the text note", 15) { saved(root).firstOrNull { it.type == "TEXT" && it.media.size == 1 } }
+        check("a dropped picture is in the text note", true)
+        type("Window clipboard")
+        menu("Edit", "Select all")
+        menu("Edit", "Cut")
+        menu("Edit", "Paste")
+        menu("Edit", "Paste")
+        Thread.sleep(900)
+        check("cut and paste from the menu bar act once each", saved(root).any { it.body == "Window clipboardWindow clipboard" })
+        menu("Note", "Rename…")
+        type("Window")
+        key(KeyEvent.VK_ENTER)
+        Thread.sleep(3_000)
+        picture("text")
+        menu("Go", "Go to anything…")
+        type("wav")
+        picture("palette")
+        key(KeyEvent.VK_ENTER)
+        Thread.sleep(800)
+        menu("Go", "Previous note"); menu("Go", "Next note")
+        menu("Go", "Go to anything…")
+        type("Window")
+        key(KeyEvent.VK_ENTER)
+        Thread.sleep(800)
+        click(middle, 330)
+        type(" last words")
+    }
+
+    fun again(root: Path) {
+        Thread.sleep(4_000)
+        picture("again")
+        check("four notes are back", saved(root).count { it.deletedAt == null } == 4)
+    }
+
+    fun other(root: Path) {
+        await("the notes from the other computer", 60) { saved(root).takeIf { it.size == 4 } }
+        val notes = saved(root)
+        check("the words arrived", notes.any { it.title == "Window" && it.body.endsWith("last words") })
+        check("the ink arrived", notes.any { it.title == "Waves" && it.drawingJson.length > 200 })
+        check("the document arrived", notes.any { it.type == "DOCUMENT" && it.media.size == 1 })
+        Thread.sleep(3_000)
+        click(400, 200)
+        Thread.sleep(3_000)
+        picture("other")
+    }
+
+    /** As if the red button had been pressed, without a pause after the last letter. */
+    fun quit() = EventQueue.invokeLater { window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING)) }
+}

@@ -112,3 +112,12 @@ tasks.register<JavaExec>("libraryBench") {
     mainClass = "com.example.fucknotes.desktop.LibraryBenchKt"
     args(providers.gradleProperty("library").orNull ?: layout.buildDirectory.dir("bench-library").get().asFile.absolutePath)
 }
+
+tasks.register<JavaExec>("windowRun") {
+    group = "verification"
+    description = "Work in the real window and look at what it saved: -Pphase=write, again or other"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.run.WindowRunKt"
+    if (System.getProperty("os.name").startsWith("Mac")) jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
+    args(providers.gradleProperty("phase").getOrElse("write"), layout.buildDirectory.dir("window-run").get().asFile.absolutePath)
+}
