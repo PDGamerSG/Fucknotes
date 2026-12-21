@@ -23,7 +23,8 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
     private fun box(node: MathNode, size: Float, depth: Int): MathBox = when (node) {
         is MathNode.Row -> row(node.items, size, depth)
         is MathNode.Glyph -> words(node.text, size, node.italic, node.bold)
-        is MathNode.Words -> words(node.text, size, node.italic, node.bold)
+        // A space at the end of \text counts, which the width of a line leaves out unless it cannot break there.
+        is MathNode.Words -> words(node.text.replace(' ', '\u00A0'), size, node.italic, node.bold)
         is MathNode.Operator -> operator(node, size)
         is MathNode.Space -> MathBox(node.width * size, 0f, 0f) { _, _ -> }
         is MathNode.Fraction -> fraction(node, size, depth)
@@ -46,7 +47,7 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
         val shaped = shape(node.text, size * 1.5f, false, false)
         // A big sign stands around the height of a minus, not on the line.
         val axis = size * 0.25f
-        val half = size * if (node.stacked) 0.7f else 0.85f
+        val half = size * if (node.text[0] in "∫∬∭∮") 0.85f else 0.7f
         return MathBox(shaped.width, axis + half, half - axis) { x, y -> words(shaped, x, y + size * 0.22f) }
     }
 
@@ -273,7 +274,7 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
             body.draw(this, x, y)
             val top = y - body.ascent - size * 0.08f
             val middle = x + body.width / 2
-            val reach = maxOf(size * 0.18f, minOf(body.width / 2, size * 0.6f))
+            val reach = maxOf(size * 0.14f, minOf(body.width * 0.4f, size * 0.6f))
             when (node.mark) {
                 MathNode.Mark.BAR -> line(x, top, x + body.width, top, rule)
                 MathNode.Mark.DOT -> line(middle - rule, top, middle + rule, top, rule * 2)
