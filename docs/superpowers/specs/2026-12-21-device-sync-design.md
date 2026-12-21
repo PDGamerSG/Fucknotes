@@ -19,6 +19,13 @@ in front of it, because an app cannot be trusted with a database login. In Drive
 their own space and nobody but them can read it. The engine only knows `RemoteStore`, so another
 backend, or a push channel beside Drive, can be added without touching it.
 
+## Private use
+
+The app is for the owner only and is not published. The Google project stays in Testing mode, so
+only accounts on its test user list can sign in, and Google ends each sign-in after seven days.
+When that happens the apps must keep every note, say "Sign in again", and carry on with whatever
+changed in the meantime once the same account is back.
+
 ## Remote layout
 
 Everything sits in the app's hidden Drive folder (`appDataFolder`, scope `drive.appdata`). State is
