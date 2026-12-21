@@ -100,7 +100,11 @@ internal class AndroidDocumentHost(
         val image = content.image
         val file = image?.let { documents.pictureFile(it.sha256) }
         try {
-            withContext(Dispatchers.IO) { clipboard.write(content, file, if (image?.extension == "png") "image/png" else "image/jpeg") }
+            // The editor hands over blocks; other programs read them as a web page, pictures included.
+            val html = content.html ?: content.document?.takeIf { image == null }?.let { json ->
+                withContext(Dispatchers.Default) { DocumentBridge.html(DocumentCodec.decode(json)) { documents.pictureFile(it) } }
+            }
+            withContext(Dispatchers.IO) { clipboard.write(content.copy(html = html), file, if (image?.extension == "png") "image/png" else "image/jpeg") }
         } catch (error: RuntimeException) {
             if (error is CancellationException) throw error
             viewModel.tell("This is too much to copy at once")

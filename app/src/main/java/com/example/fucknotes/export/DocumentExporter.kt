@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.example.fucknotes.ServiceLocator
 import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.document.ContentsBlock
 import com.example.fucknotes.document.PageSetup
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.ui.DocumentPages
@@ -75,11 +76,15 @@ internal class DocumentExporter(private val context: Context) {
         return bitmap
     }
 
-    suspend fun writeWord(note: NoteEntity, target: File) =
-        DocumentBridge.writeWord(readable(note), note.title, target) { sha -> documents.pictureFile(sha) }
+    suspend fun writeWord(note: NoteEntity, target: File) {
+        val document = readable(note)
+        // Laying a long document out takes a moment, and only a table of contents has a use for it.
+        val pages = if (document.blocks.any { it is ContentsBlock }) lay(document, note.title).pages.headingPages else emptyMap()
+        DocumentBridge.writeWord(document, note.title, target, pages) { sha -> documents.pictureFile(sha) }
+    }
 
     suspend fun writeHtml(note: NoteEntity, target: File) =
-        target.writeText(DocumentBridge.html(readable(note), note.title) { sha -> documents.pictureFile(sha) })
+        target.writeText(DocumentBridge.html(readable(note)) { sha -> documents.pictureFile(sha) })
 
     suspend fun markdown(note: NoteEntity): String =
         DocumentBridge.markdown(readable(note)) { sha -> documents.pictureFile(sha) }

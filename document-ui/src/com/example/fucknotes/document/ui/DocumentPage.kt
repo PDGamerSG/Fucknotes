@@ -28,6 +28,8 @@ interface DocumentPages {
     fun DrawScope.drawPage(index: Int, night: Boolean = false)
     /** Rectangles in points and where they lead, for clickable PDF links. */
     fun links(index: Int): List<PageLink>
+    /** The page each heading is on, counted from 1, by block id: a Word file's table of contents needs them. */
+    val headingPages: Map<String, Int> get() = emptyMap()
 }
 
 data class PageLink(val left: Float, val top: Float, val right: Float, val bottom: Float, val address: String)

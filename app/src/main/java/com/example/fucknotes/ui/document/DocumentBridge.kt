@@ -1,14 +1,26 @@
 package com.example.fucknotes.ui.document
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import com.example.fucknotes.data.document.documentOfWords
 import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.formats.Docx
+import com.example.fucknotes.document.formats.HtmlDocument
+import com.example.fucknotes.document.formats.ImportedDocument
+import com.example.fucknotes.document.formats.MarkdownDocument
+import com.example.fucknotes.document.pictures
 import com.example.fucknotes.document.ui.DocumentFonts
 import com.example.fucknotes.document.ui.DocumentHost
 import com.example.fucknotes.document.ui.DocumentPages
 import com.example.fucknotes.document.ui.fonts.BundledFonts
 import com.example.fucknotes.media.DocumentType
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 
@@ -22,8 +34,9 @@ internal object DocumentBridge {
 
     class Imported(val document: RichDocument, val pictures: Collection<Picture>, val title: String?, val warnings: List<String>)
 
-    // One for the whole app: it remembers the font files it has opened.
+    // One of each for the whole app: both remember the font files they have opened.
     @Volatile private var fonts: DocumentFonts? = null
+    @Volatile private var resolver: FontFamily.Resolver? = null
 
     fun fonts(context: Context): DocumentFonts = fonts ?: synchronized(this) {
         fonts ?: context.applicationContext.assets.let { assets ->
@@ -31,17 +44,57 @@ internal object DocumentBridge {
         }.also { fonts = it }
     }
 
-    suspend fun layOut(context: Context, document: RichDocument, host: DocumentHost): DocumentPages = missing()
+    private fun resolver(context: Context): FontFamily.Resolver = resolver ?: synchronized(this) {
+        resolver ?: createFontFamilyResolver(context.applicationContext).also { resolver = it }
+    }
 
-    fun read(kind: DocumentType.Kind, input: InputStream): Imported = missing()
+    suspend fun layOut(context: Context, document: RichDocument, host: DocumentHost): DocumentPages =
+        missing()
 
-    fun readHtml(html: String): Imported = missing()
+    private fun missing(): Nothing = error("Documents cannot be drawn in this version")
 
-    suspend fun writeWord(document: RichDocument, title: String, target: File, picture: suspend (String) -> File?): Unit = missing()
+    fun read(kind: DocumentType.Kind, input: InputStream): Imported = when (kind) {
+        DocumentType.Kind.DOCX -> Docx.read(input)
+        DocumentType.Kind.HTML -> HtmlDocument.read(input.readBytes().decodeToString())
+        DocumentType.Kind.MARKDOWN -> MarkdownDocument.read(input.readBytes().decodeToString())
+        DocumentType.Kind.TEXT -> return Imported(documentOfWords(input.readBytes().decodeToString()), emptyList(), null, emptyList())
+        else -> error("This kind of file cannot become a document")
+    }.ours()
 
-    suspend fun html(document: RichDocument, title: String, picture: suspend (String) -> File?): String = missing()
+    fun readHtml(html: String): Imported = HtmlDocument.read(html).ours()
 
-    suspend fun markdown(document: RichDocument, picture: suspend (String) -> File?): String = missing()
+    private fun ImportedDocument.ours() = Imported(document, media.values.map { Picture(it.extension, it.bytes) }, title, warnings)
 
-    private fun missing(): Nothing = error("Documents are not built into this version")
+    suspend fun writeWord(document: RichDocument, title: String, target: File, pages: Map<String, Int>, picture: suspend (String) -> File?) {
+        val files = document.files(picture)
+        target.outputStream().buffered().use { out ->
+            Docx.write(document, title, author = "", media = { sha -> files[sha]?.let(::wordCanShow) }, out = out, pages = pages)
+        }
+    }
+
+    suspend fun html(document: RichDocument, picture: suspend (String) -> File?): String {
+        val files = document.files(picture)
+        return HtmlDocument.write(document) { sha -> files[sha]?.readBytes() }
+    }
+
+    /** One file, so the pictures travel inside the text. */
+    suspend fun markdown(document: RichDocument, picture: suspend (String) -> File?): String {
+        val files = document.files(picture)
+        return MarkdownDocument.write(document) { block ->
+            val bytes = files[block.sha256]?.readBytes() ?: return@write ""
+            "data:image/${if (block.extension == "jpg") "jpeg" else block.extension};base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        }
+    }
+
+    private suspend fun RichDocument.files(picture: suspend (String) -> File?): Map<String, File?> =
+        pictures().associate { it.sha256 to picture(it.sha256) }
+
+    /** Older versions of Word leave a WebP picture blank. */
+    private fun wordCanShow(file: File): ByteArray {
+        if (!file.extension.equals("webp", ignoreCase = true)) return file.readBytes()
+        val bitmap = BitmapFactory.decodeFile(file.path) ?: return file.readBytes()
+        return try {
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        } finally { bitmap.recycle() }
+    }
 }
