@@ -24,6 +24,8 @@ dependencies {
     implementation("org.jetbrains.compose.desktop:desktop-jvm:1.13.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.compose.material3:material3:1.13.0")
+    // Gives coroutines the window's own thread as Dispatchers.Main.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:${libs.versions.coroutines.get()}")
     implementation("com.github.javakeyring:java-keyring:1.0.4")
     // Reads PDF files into notebooks, writes notes as PDF, and prints.
     implementation("org.apache.pdfbox:pdfbox:3.0.8")

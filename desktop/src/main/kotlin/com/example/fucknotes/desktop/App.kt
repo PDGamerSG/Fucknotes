@@ -14,6 +14,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -382,7 +384,9 @@ internal fun FrameWindowScope.App(app: AppState, window: WindowState) {
         Chrome(if (mac && window.placement != WindowPlacement.Fullscreen) 70.dp else 0.dp, menu = !mac,
             drag = { modifier, content -> if (mac) WindowDraggableArea(modifier) { content() } else Box(modifier) { content() } })
     }
-    if (mac) AppMenuBar(open.desk, shell)
+    // The window shows its first picture before Swing builds the menu bar, which takes about as long again.
+    val drawn by produceState(false) { repeat(2) { withFrameNanos { } }; value = true }
+    if (mac && drawn) AppMenuBar(open.desk, shell)
     key(open) {
         FileDrop(app, open.desk) {
             WindowFrame(open.bench, open.covers, sync, shell, chrome) {

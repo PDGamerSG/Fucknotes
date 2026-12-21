@@ -27,20 +27,26 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Image
+import org.jetbrains.skiko.Library
 import java.awt.Desktop
 import java.awt.Dimension
+import java.awt.Font
+import java.awt.font.FontRenderContext
 import java.awt.desktop.QuitResponse
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.concurrent.thread
 
 @OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
     val root = dataDirectory()
     val files = args.map { Path.of(it).toAbsolutePath() }.filter(Files::isRegularFile)
     val instance = SingleInstance.claim(root, files) ?: return
+    warmUp()
     if (platform == "macos") {
         System.setProperty("apple.awt.application.name", "Fucknotes")
         System.setProperty("apple.awt.application.appearance", "system")
@@ -111,6 +117,15 @@ fun main(args: Array<String>) {
     }
     // Threads of a print job or a player must not keep a closed app alive.
     System.exit(0)
+}
+
+/** Loads beside the first steps of the app what its first picture waits for: the drawing library and the fonts. */
+private fun warmUp() {
+    thread(isDaemon = true, name = "warm-up-drawing") { runCatching { Library.load(); FontMgr.default.familiesCount } }
+    // Swing measures the menu bar of a Mac with it, and would otherwise read every font while the window waits.
+    if (platform == "macos") thread(isDaemon = true, name = "warm-up-fonts") {
+        runCatching { Font("Lucida Grande", Font.PLAIN, 13).getStringBounds("m", FontRenderContext(null, true, true)) }
+    }
 }
 
 /** The parts of the system that call the app: files opened from outside, and the application menu of a Mac. */

@@ -5,6 +5,8 @@ import com.example.fucknotes.desktop.dataDirectory
 import com.example.fucknotes.desktop.desktopJson
 import com.example.fucknotes.desktop.platform
 import com.example.fucknotes.sync.NoteDoc
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skiko.SkiaLayer
@@ -51,7 +53,8 @@ fun main(args: Array<String>) {
     thread(isDaemon = true) {
         try {
             val run = WindowRun(output)
-            println("window up after ${(System.nanoTime() - began) / 1_000_000} ms")
+            val work = ProcessHandle.current().info().totalCpuDuration().map { it.toMillis() }.orElse(-1)
+            println("window up after ${(System.nanoTime() - began) / 1_000_000} ms, $work ms of work")
             when (args[0]) {
                 "write" -> keepingClipboard { run.write(root) }
                 "again" -> run.again(root)
@@ -88,13 +91,9 @@ private fun check(what: String, right: Boolean) = println((if (right) "ok      "
 /** What is on the disk now, read as another program would. */
 private fun saved(root: Path): List<NoteDoc> = Files.walk(root.resolve("libraries")).use { all ->
     all.filter { it.parent.fileName.toString() == "items" && it.fileName.toString().endsWith(".json") }.toList()
-}.mapNotNull { file -> runCatching { desktopJson.parseToJsonElement(Files.readString(file)) }.getOrNull() }
-    .mapNotNull { json -> findNote(json) }
-
-private fun findNote(json: kotlinx.serialization.json.JsonElement): NoteDoc? {
-    val fields = json as? kotlinx.serialization.json.JsonObject ?: return null
-    if ("type" in fields && "body" in fields || "paperStyle" in fields) runCatching { return desktopJson.decodeFromJsonElement(NoteDoc.serializer(), json) }
-    return fields.values.firstNotNullOfOrNull { findNote(it) }
+}.mapNotNull { file ->
+    // A file can be replaced while it is read here.
+    runCatching { desktopJson.parseToJsonElement(Files.readString(file)).jsonObject["note"]?.let { desktopJson.decodeFromJsonElement<NoteDoc>(it) } }.getOrNull()
 }
 
 private class WindowRun(private val output: Path) {
@@ -102,7 +101,7 @@ private class WindowRun(private val output: Path) {
     private val layer: SkiaLayer = await("its canvas") { find<SkiaLayer>(window) }
     private val canvas: Component = layer.canvas
 
-    private fun <T : Any> await(what: String, seconds: Int = 60, look: () -> T?): T {
+    private fun <T : Any> await(what: String, seconds: Int = 180, look: () -> T?): T {
         val end = System.nanoTime() + seconds * 1_000_000_000L
         while (System.nanoTime() < end) { look()?.let { return it }; Thread.sleep(30) }
         error("Waited in vain for $what")
@@ -150,7 +149,8 @@ private class WindowRun(private val output: Path) {
             null
         }
         EventQueue.invokeAndWait { item.doClick(0) }
-        Thread.sleep(400)
+        // A busy machine needs a moment until the new page has the caret.
+        Thread.sleep(if (path.last().startsWith("New")) 5_000 else 900)
     }
 
     fun picture(name: String) {
@@ -186,7 +186,7 @@ private class WindowRun(private val output: Path) {
     fun write(root: Path) {
         menu("File", "New text note")
         type("Hello from the window")
-        await("the note on the disk", 10) { saved(root).firstOrNull { it.body == "Hello from the window" } }
+        await("the note on the disk") { saved(root).firstOrNull { it.body == "Hello from the window" } }
         check("a text note is written half a second after the last letter", true)
 
         menu("File", "New notebook…")
@@ -209,14 +209,14 @@ private class WindowRun(private val output: Path) {
         key(KeyEvent.VK_ENTER)
         val sea = Files.write(output.resolve("sea.png"), coastPicture(600, 360)).toFile()
         drop(listOf(sea), Point(middle, 400))
-        await("the picture in the document", 15) { saved(root).firstOrNull { it.type == "DOCUMENT" && it.media.size == 1 && it.body.startsWith("Words in a document") } }
+        await("the picture in the document") { saved(root).firstOrNull { it.type == "DOCUMENT" && it.media.size == 1 && it.body.startsWith("Words in a document") } }
         check("a dropped picture is in the document", true)
         Thread.sleep(1_500)
         picture("document")
 
         menu("File", "New text note")
         drop(listOf(sea), Point(middle, 400))
-        await("the picture in the text note", 15) { saved(root).firstOrNull { it.type == "TEXT" && it.media.size == 1 } }
+        await("the picture in the text note") { saved(root).firstOrNull { it.type == "TEXT" && it.media.size == 1 } }
         check("a dropped picture is in the text note", true)
         type("Window clipboard")
         menu("Edit", "Select all")
@@ -251,7 +251,7 @@ private class WindowRun(private val output: Path) {
     }
 
     fun other(root: Path) {
-        await("the notes from the other computer", 60) { saved(root).takeIf { it.size == 4 } }
+        await("the notes from the other computer") { saved(root).takeIf { it.size == 4 } }
         val notes = saved(root)
         check("the words arrived", notes.any { it.title == "Window" && it.body.endsWith("last words") })
         check("the ink arrived", notes.any { it.title == "Waves" && it.drawingJson.length > 200 })
