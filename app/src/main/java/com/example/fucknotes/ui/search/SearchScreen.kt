@@ -158,7 +158,7 @@ fun SearchScreen(
                     items(results, key = { it.id }) { note ->
                         NoteRow(
                             note = note,
-                            preview = viewModel.previewOf(note),
+                            preview = remember(note) { viewModel.previewOf(note) },
                             firstPageImagePath = covers[note.id],
                             darkReader = note.appearance.isDark(darkReader),
                             selected = false,

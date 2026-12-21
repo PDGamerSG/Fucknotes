@@ -46,7 +46,7 @@ class NotesRepository(
 
     /** Display only. Always fetch full notes by id before exporting or editing. */
     fun observeShelf(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
-        notes.observeNotes(archived, inFolderView, folderId, sort.name, includeInk = false)
+        notes.observeNotes(archived, inFolderView, folderId, sort.name, full = false)
 
     suspend fun tabTitle(id: Long) = notes.tabTitle(id)
 
@@ -204,6 +204,22 @@ class NotesRepository(
         ))
     }
 
+    /**
+     * What the editor's autosave writes. The stored ink is neither read nor rewritten unless [ink]
+     * carries a new page, and nothing is written when nothing differs, so reading a note never
+     * moves it on the shelf. False when the note is gone.
+     */
+    suspend fun saveContent(id: Long, ink: String?, edit: (NoteEntity) -> NoteEntity): Boolean = db.writeTransaction {
+        val current = notes.noteWithoutInk(id) ?: return@writeTransaction false
+        val next = edit(current)
+        if (ink != null || next != current) notes.updateContent(
+            id, next.title, next.body, next.type, next.checklistJson, ink, next.paperStyle, next.colorArgb,
+            next.lineColorArgb, next.lineSpacingDp, next.pageFormat, next.pageCount,
+            next.pagesExplicitlyCreated, next.appearance, System.currentTimeMillis(),
+        )
+        true
+    }
+
     suspend fun trash(ids: List<Long>) = notes.moveToTrash(ids, System.currentTimeMillis())
 
     suspend fun restore(ids: List<Long>) = notes.restore(ids, System.currentTimeMillis())
@@ -318,7 +334,7 @@ class NotesRepository(
         ids.forEachIndexed { index, id -> notes.setPosition(id, index.toLong() * NotePositions.STEP) }
     }
 
-    private suspend fun positionOf(id: Long?): Long? = id?.let { notes.getNote(it) }?.position
+    private suspend fun positionOf(id: Long?): Long? = id?.let { db.syncDao().note(it) }?.position
 
     private suspend fun renumberAll() {
         notes.idsByPosition().forEachIndexed { index, id ->
@@ -429,7 +445,7 @@ class NotesRepository(
     ) {
         val count = edit.newCount(pageCount)
         val unused = db.writeTransaction {
-            val note = checkNotNull(notes.getNote(noteId))
+            val note = checkNotNull(notes.noteWithoutInk(noteId))
             save(note.copy(
                 type = NoteType.NOTEBOOK, pageCount = count, pagesExplicitlyCreated = true,
                 pageFormat = page.encode(), drawingJson = drawingJson,

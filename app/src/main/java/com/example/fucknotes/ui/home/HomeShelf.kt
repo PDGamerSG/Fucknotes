@@ -114,7 +114,7 @@ fun HomeShelf(
                     items(ordered, key = { it.id }) { note ->
                         NoteTile(
                             note = note,
-                            preview = previewOf(note),
+                            preview = remember(note) { previewOf(note) },
                             selected = note.id in state.selection,
                             selectionMode = state.inSelectionMode,
                             hasImages = (state.mediaByNote[note.id]?.images ?: 0) > 0,
@@ -174,7 +174,7 @@ fun HomeShelf(
                     items(ordered, key = { it.id }) { note ->
                         NoteRow(
                             note = note,
-                            preview = previewOf(note),
+                            preview = remember(note) { previewOf(note) },
                             firstPageImagePath = state.firstPageImageByNote[note.id],
                             darkReader = note.appearance.isDark(state.settings.darkReader),
                             selected = note.id in state.selection,

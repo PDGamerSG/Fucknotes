@@ -20,6 +20,7 @@ import coil.memory.MemoryCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -91,7 +92,9 @@ class NotesApp : Application(), ImageLoaderFactory, Application.ActivityLifecycl
         super.onCreate()
         registerActivityLifecycleCallbacks(this)
         scope.launch {
-            // Trash keeps notes for 30 days, then drops them for good.
+            // Trash keeps notes for 30 days, then drops them for good. The write lock and the disk
+            // belong to the shelf and the first note until then.
+            delay(10_000)
             ServiceLocator.notes(this@NotesApp).purgeOldTrash()
         }
         // The tab bar outlives any screen: restore it, then keep it saved.

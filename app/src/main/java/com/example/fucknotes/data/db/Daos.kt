@@ -8,15 +8,18 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.example.fucknotes.data.model.NoteType
+import com.example.fucknotes.data.model.PageAppearance
+import com.example.fucknotes.data.model.PaperStyle
 import kotlinx.coroutines.flow.Flow
 
-// Home and the split picker never draw vector ink. Keep large ink strings out of SQLite's
-// sort buffers and out of the Compose state retained by the shelf.
-private const val SHELF_COLUMNS = """id, title, body, type, checklistJson,
-    CASE WHEN :includeInk THEN drawingJson ELSE '' END AS drawingJson,
-    folderId, colorArgb, paperStyle, lineColorArgb, lineSpacingDp, pageFormat, pageCount,
-    pagesExplicitlyCreated, pinned, archived, locked, deletedAt, reminderAt, createdAt,
-    updatedAt, position, appearance"""
+private const val NOTE_FACTS = """id, title, type, checklistJson, folderId, colorArgb, paperStyle,
+    lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, pinned, archived,
+    locked, deletedAt, reminderAt, createdAt, updatedAt, position, appearance"""
+
+// Lists never draw vector ink and show only the first lines of a text. Keep the large columns out
+// of SQLite's sort buffers and out of the Compose state retained by the shelf.
+private const val LIST_COLUMNS = "$NOTE_FACTS, substr(body, 1, 400) AS body, '' AS drawingJson"
 
 @Dao
 interface NoteDao {
@@ -29,7 +32,10 @@ interface NoteDao {
      */
     @Query(
         """
-        SELECT $SHELF_COLUMNS FROM notes
+        SELECT $NOTE_FACTS,
+          CASE WHEN :full THEN body ELSE substr(body, 1, 400) END AS body,
+          CASE WHEN :full THEN drawingJson ELSE '' END AS drawingJson
+        FROM notes
         WHERE deletedAt IS NULL
           AND archived = :archived
           AND (:filterFolder = 0 OR folderId IS :folderId)
@@ -49,7 +55,8 @@ interface NoteDao {
         filterFolder: Boolean,
         folderId: Long?,
         sort: String,
-        includeInk: Boolean = true,
+        /** False for a list on screen: no ink, and only the beginning of the text. */
+        full: Boolean = true,
     ): Flow<List<NoteEntity>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND locked = 1)")
@@ -77,9 +84,30 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :id")
     suspend fun getNote(id: Long): NoteEntity?
 
+    /** Everything about a note but its ink, which can be megabytes and comes back empty here. */
+    @Query("SELECT $NOTE_FACTS, body, '' AS drawingJson FROM notes WHERE id = :id")
+    suspend fun noteWithoutInk(id: Long): NoteEntity?
+
+    /** What an editor can change about a note. A null [ink] leaves the stored ink as it is. */
     @Query(
         """
-        SELECT * FROM notes
+        UPDATE notes SET title = :title, body = :body, type = :type, checklistJson = :checklistJson,
+          drawingJson = COALESCE(:ink, drawingJson), paperStyle = :paperStyle, colorArgb = :colorArgb,
+          lineColorArgb = :lineColorArgb, lineSpacingDp = :lineSpacingDp, pageFormat = :pageFormat,
+          pageCount = :pageCount, pagesExplicitlyCreated = :pagesExplicitlyCreated,
+          appearance = :appearance, updatedAt = MAX(updatedAt + 1, :now)
+        WHERE id = :id
+        """
+    )
+    suspend fun updateContent(
+        id: Long, title: String, body: String, type: NoteType, checklistJson: String, ink: String?,
+        paperStyle: PaperStyle, colorArgb: Int, lineColorArgb: Int, lineSpacingDp: Int, pageFormat: String,
+        pageCount: Int, pagesExplicitlyCreated: Boolean, appearance: PageAppearance, now: Long,
+    )
+
+    @Query(
+        """
+        SELECT $LIST_COLUMNS FROM notes
         WHERE deletedAt IS NULL
           AND (title LIKE '%' || :query || '%' OR (locked = 0 AND body LIKE '%' || :query || '%'))
         ORDER BY pinned DESC, updatedAt DESC
@@ -87,10 +115,10 @@ interface NoteDao {
     )
     fun search(query: String): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    @Query("SELECT $LIST_COLUMNS FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
     fun observeTrash(): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
+    @Query("SELECT $LIST_COLUMNS FROM notes WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
     suspend fun notesWithReminders(): List<NoteEntity>
 
     @Query("SELECT * FROM notes")
@@ -253,10 +281,9 @@ interface TagDao {
 
     @Query(
         """
-        SELECT n.* FROM notes n
-        INNER JOIN note_tags nt ON nt.noteId = n.id
-        WHERE nt.tagId = :tagId AND n.deletedAt IS NULL
-        ORDER BY n.pinned DESC, n.updatedAt DESC
+        SELECT $LIST_COLUMNS FROM notes
+        WHERE deletedAt IS NULL AND id IN (SELECT noteId FROM note_tags WHERE tagId = :tagId)
+        ORDER BY pinned DESC, updatedAt DESC
         """
     )
     fun observeNotesForTag(tagId: Long): Flow<List<NoteEntity>>

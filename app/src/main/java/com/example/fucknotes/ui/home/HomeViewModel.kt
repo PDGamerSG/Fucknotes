@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -156,7 +157,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             layout = settings.layout,
             sort = settings.sort,
             // Drop ids that vanished from the visible list so the action bar cannot act on ghosts.
-            selection = sel intersect notes.map { it.id }.toSet(),
+            selection = if (sel.isEmpty()) sel else sel intersect notes.mapTo(HashSet()) { it.id },
             settings = settings,
             tagsByNote = decor.tagsByNote,
             mediaByNote = decor.mediaByNote,
@@ -166,7 +167,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             progress = progress,
             busy = progress != null,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    }
+        // Thousands of rows are grouped and searched here; none of it belongs on the thread that draws.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     fun previewOf(note: NoteEntity): String = repo.plainTextOf(note).take(240)
 
