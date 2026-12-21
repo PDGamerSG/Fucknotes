@@ -1,0 +1,94 @@
+package com.example.fucknotes.desktop.document
+
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
+import com.example.fucknotes.document.ImageBlock
+import com.example.fucknotes.document.PageSetup
+import com.example.fucknotes.document.Paragraph
+import com.example.fucknotes.document.TableBlock
+import com.example.fucknotes.document.edit.DocPosition
+import com.example.fucknotes.document.edit.DocSelection
+import com.example.fucknotes.document.edit.selectBlock
+import com.example.fucknotes.document.ui.DocumentCommand
+import com.example.fucknotes.document.ui.DocumentPages
+import com.example.fucknotes.document.ui.SelectionInfo
+import com.example.fucknotes.document.ui.layOutPages
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+
+/** Renders the pages of the rich sample and the editor in use to PNG files, by day and by night, to be looked at. */
+fun main(args: Array<String>): Unit = runBlocking {
+    val output = Files.createDirectories(Path.of(args[0]))
+    // Starts the graphics library before anything is drawn.
+    ImageComposeScene(1, 1).close()
+    val pages = layOutPages(richSample(), TestHost(), createFontFamilyResolver())
+    for (night in listOf(false, true)) for (index in 0 until pages.count) save(output.resolve("page-${index + 1}${if (night) "-night" else ""}.png"), pages, index, night)
+    editorShots(output)
+}
+
+/** The desk as a user has it in front of them, in several states. */
+private fun editorShots(output: Path) {
+    fun Desk.shot(name: String) = save(output.resolve("desk-$name.png"), page.captureToImage())
+    val sample = richSample()
+    fun paragraph(start: String) = sample.blocks.first { it is Paragraph && it.text.startsWith(start) }.id
+    desk(sample, 1100, 850) {
+        shot("open")
+        editing.select(DocSelection(DocPosition(paragraph("Every"), 20), DocPosition(paragraph("Before you"), 6)))
+        rest(); shot("selection")
+        val at = at(paragraph("Every"), 40)
+        page.performMouseInput { rightClick(at) }
+        rest()
+        save(output.resolve("desk-menu.png"), ui.onNodeWithText("Paste as text").captureToImage())
+        press(Key.Escape)
+        editing.goTo(paragraph("From the west"))
+        val picture = sample.blocks.first { it is ImageBlock }
+        editing.select(editing.state.selectBlock(picture)); rest(); shot("picture")
+        val table = sample.blocks.first { it is TableBlock } as TableBlock
+        editing.select(DocSelection(DocPosition(table.rows[1].cells[1].blocks[0].id, 0), DocPosition(table.rows[2].cells[1].blocks[0].id, 1))); rest(); shot("cells")
+        editing.perform(DocumentCommand.Find("reading")); rest(); shot("find")
+        editing.perform(DocumentCommand.EditArea(SelectionInfo.Area.HEADER)); rest(); shot("header")
+    }
+    desk(sample, 1100, 850, night = true) { editing.select(DocSelection(DocPosition(paragraph("Every"), 20), DocPosition(paragraph("The harbour"), 60))); rest(); shot("night") }
+    desk(sample, 412, 850) {
+        shot("phone")
+        val word = at(paragraph("Every"), 9)
+        page.performTouchInput { down(word); advanceEventTime(700); move(); up() }
+        rest(); shot("phone-selection")
+        editing.setZoom(0.25f); rest(); shot("phone-small")
+    }
+}
+
+internal fun save(file: Path, pages: DocumentPages, index: Int, night: Boolean, scale: Float = 1.6f) {
+    save(file, draw(pages, index, night, scale))
+}
+
+private fun save(file: Path, bitmap: ImageBitmap) {
+    Image.makeFromBitmap(bitmap.asSkiaBitmap()).use { image -> Files.write(file, checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes) }
+}
+
+internal fun draw(pages: DocumentPages, index: Int, night: Boolean, scale: Float): ImageBitmap {
+    val width = (PageSetup.A4_WIDTH * scale).toInt()
+    val height = (PageSetup.A4_HEIGHT * scale).toInt()
+    val bitmap = ImageBitmap(width, height)
+    androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, Canvas(bitmap), Size(width.toFloat(), height.toFloat())) {
+        withTransform({ scale(scale, scale, Offset.Zero) }) { with(pages) { drawPage(index, night) } }
+    }
+    return bitmap
+}

@@ -28,6 +28,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation("org.jetbrains.compose.ui:ui-test-junit4:1.13.0")
     for (module in listOf("storage", "strokes", "nativeloader", "brush", "geometry")) {
         testImplementation("androidx.ink:ink-$module-jvm:1.1.0-alpha14")
     }
@@ -95,4 +96,20 @@ tasks.register<JavaExec>("screenshots") {
     mainClass = "com.example.fucknotes.desktop.ScreenshotsKt"
     systemProperty("java.awt.headless", "true")
     args(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("documentShots") {
+    group = "verification"
+    description = "Render the sample document's pages off-screen"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.document.DocumentShotsKt"
+    systemProperty("java.awt.headless", "true")
+    args(layout.buildDirectory.dir("document-shots").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("documentDemo") {
+    group = "application"
+    description = "Open the document editor alone with a sample document"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.document.DemoKt"
 }
