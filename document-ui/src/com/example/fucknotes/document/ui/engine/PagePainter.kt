@@ -368,6 +368,9 @@ internal class PagePainter(private val set: Typesetter) {
         }
     }
 
+    /** One equation by itself, in the colour it was shaped with. */
+    fun DrawScope.equation(box: MathBox, x: Float, baseline: Float, argb: Int) = box.draw(Ink(this, night = false, argb), x, baseline)
+
     private inner class Ink(private val scope: DrawScope, private val night: Boolean, private val argb: Int) : MathCanvas {
         override fun words(words: ShapedWords, x: Float, baseline: Float) = with(this@PagePainter) { scope.words(words, x, baseline, night, argb) }
         override fun line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float) = with(this@PagePainter) { scope.line(x1, y1, x2, y2, textColor(argb, night), width) }

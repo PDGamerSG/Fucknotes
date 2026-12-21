@@ -124,7 +124,7 @@ private fun HiddenField(editing: Editing, field: TypingField, focus: FocusReques
     val density = LocalDensity.current
     LaunchedEffect(editing) { snapshotFlow { editing.state }.collect { field.follow() } }
     // Also at once, so that the next key finds the field already right.
-    SideEffect { field.follow() }
+    SideEffect { field.follow(); field.settled() }
     var text by remember { mutableStateOf<TextLayoutResult?>(null) }
     val caret by remember(editing) { derivedStateOf { editing.geometry?.caret(editing.state.caret, editing.marginPage) } }
     val size = with(density) { ((caret?.let { it.bottom - it.top } ?: 14f) * editing.view.scale).coerceIn(8f, 200f).toSp() }
@@ -136,7 +136,7 @@ private fun HiddenField(editing: Editing, field: TypingField, focus: FocusReques
                 val cursor = text?.let { t -> runCatching { t.getCursorRect(field.value.selection.end.coerceAtMost(t.layoutInput.text.length)) }.getOrNull() } ?: Rect.Zero
                 placed.place((at.x - cursor.left).roundToInt(), (at.y - cursor.top).roundToInt())
             }
-        }.alpha(0f).focusRequester(focus).onFocusChanged { onFocus(it.isFocused) }.clearAndSetSemantics {},
+        }.alpha(0f).focusRequester(focus).onFocusChanged { field.focus(it.isFocused); onFocus(it.isFocused) }.clearAndSetSemantics {},
         readOnly = editing.readOnly, textStyle = TextStyle(fontSize = size), onTextLayout = { text = it },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
 }

@@ -2,6 +2,7 @@ package com.example.fucknotes.desktop.document
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import com.example.fucknotes.desktop.document.toolbar.testFonts
 import com.example.fucknotes.document.CharFormat
 import com.example.fucknotes.document.PageBreakBlock
 import com.example.fucknotes.document.Paragraph
@@ -34,7 +35,7 @@ import org.junit.Test
 class LayoutTest {
     private fun pages(document: RichDocument): DocumentLayout {
         ImageComposeScene(1, 1).close()
-        val typesetter = Typesetter(Shaper(createFontFamilyResolver(), FolderFonts) { "Title" })
+        val typesetter = Typesetter(Shaper(createFontFamilyResolver(), testFonts) { "Title" })
         return LayoutEngine(typesetter).layOut(document, null).also { assertTrue(it.complete) }
     }
     private fun prose(id: String, sentences: Int, format: ParagraphFormat = ParagraphFormat()) = Paragraph(id, List(sentences) { PROSE.substringBefore('.') + "." }.joinToString(" "), format = format)
@@ -81,7 +82,7 @@ class LayoutTest {
     @Test fun anEditLaysOutTheSameAsStartingAfresh() {
         val document = longDocument(12_000)
         ImageComposeScene(1, 1).close()
-        val engine = LayoutEngine(Typesetter(Shaper(createFontFamilyResolver(), FolderFonts) { "" }))
+        val engine = LayoutEngine(Typesetter(Shaper(createFontFamilyResolver(), testFonts) { "" }))
         var layout = engine.layOut(document, null)
         var state = EditState.open(document)
         fun edit(next: EditState) { state = next; layout = engine.layOut(next.document, layout) }

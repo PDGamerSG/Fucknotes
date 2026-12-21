@@ -17,9 +17,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
+import com.example.fucknotes.document.CharFormat
 import com.example.fucknotes.document.ImageBlock
 import com.example.fucknotes.document.PageSetup
 import com.example.fucknotes.document.Paragraph
+import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.TableBlock
 import com.example.fucknotes.document.edit.DocPosition
 import com.example.fucknotes.document.edit.DocSelection
@@ -41,8 +43,20 @@ fun main(args: Array<String>): Unit = runBlocking {
     ImageComposeScene(1, 1).close()
     val pages = layOutPages(richSample(), TestHost(), createFontFamilyResolver())
     for (night in listOf(false, true)) for (index in 0 until pages.count) save(output.resolve("page-${index + 1}${if (night) "-night" else ""}.png"), pages, index, night)
+    val equations = layOutPages(equationSheet(), TestHost(), createFontFamilyResolver())
+    save(output.resolve("equations.png"), equations, 0, night = false)
     editorShots(output)
 }
+
+/** One formula for every construct, to see that each takes its shape. */
+private fun equationSheet() = RichDocument(blocks = listOf(
+    "\\hat a \\tilde b \\bar c \\vec d \\dot e \\ddot f \\dddot g \\check h \\breve i \\acute j \\grave k \\mathring l \\overline{mn} \\underline{op}",
+    "\\overbrace{a+b+c}^{n} + \\underbrace{x+y+z}_{m}", "\\binom{n}{k} \\quad \\genfrac{[}{]}{0pt}{}{a}{b} \\quad {a+1 \\over b-1} \\quad \\sqrt[3]{\\frac{x}{y}}",
+    "\\overset{!}{=} \\quad \\underset{x \\to 0}{L} \\quad \\stackrel{def}{=} \\quad \\lim_{x \\to \\infty} f(x) \\quad \\int\\limits_a^b x\\,dx \\quad \\int_a^b x\\,dx",
+    "\\mathbb{RNZQC} \\quad \\mathcal{ABL} \\quad \\mathfrak{ABg} \\quad \\mathbf{Ax} \\quad \\mathrm{kg} \\quad \\boldsymbol{\\alpha x} \\quad \\operatorname{rank} A \\quad \\text{where } n > 0",
+    "\\begin{aligned} a + b &= c \\\\ x &= y + z \\end{aligned} \\quad f(x) = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{else} \\end{cases} \\quad \\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}",
+    "\\bigcup_{i \\in I} A_i \\subseteq B \\setminus C \\quad \\left\\lfloor \\frac{n}{2} \\right\\rfloor \\quad \\left\\| v \\right\\| \\quad A \\Rightarrow B \\iff \\neg C \\quad f''(x)",
+).map { rich("\uFFFC" to CharFormat(equation = it, size = 15f)) })
 
 /** The desk as a user has it in front of them, in several states. */
 private fun editorShots(output: Path) {

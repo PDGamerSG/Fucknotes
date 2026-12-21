@@ -106,13 +106,13 @@ import com.example.fucknotes.document.edit.toggleStrike
 import com.example.fucknotes.document.edit.toggleUnderline
 import com.example.fucknotes.document.edit.updateImage
 import com.example.fucknotes.document.edit.withFocus
+import com.example.fucknotes.document.formats.HtmlDocument
 import com.example.fucknotes.document.newBlockId
 import com.example.fucknotes.document.plainText
 import com.example.fucknotes.document.ui.ClipboardContent
 import com.example.fucknotes.document.ui.DocumentCommand
 import com.example.fucknotes.document.ui.DocumentController
 import com.example.fucknotes.document.ui.DocumentHost
-import com.example.fucknotes.document.ui.DocumentHtml
 import com.example.fucknotes.document.ui.DocumentStats
 import com.example.fucknotes.document.ui.FindState
 import com.example.fucknotes.document.ui.OutlineItem
@@ -632,7 +632,7 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
 
     private fun copy() {
         val fragment = state.copySelection() ?: return
-        val content = ClipboardContent(state.selectedText(), DocumentHtml.write?.invoke(fragment), DocumentCodec.encode(fragment))
+        val content = ClipboardContent(state.selectedText(), HtmlDocument.write(fragment), DocumentCodec.encode(fragment))
         scope.launch { host.writeClipboard(content) }
     }
 
@@ -641,7 +641,7 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
             val content = host.readClipboard() ?: return@launch
             if (plain) { if (content.text.isNotEmpty()) commit(state.insertText(content.text)); return@launch }
             val own = content.document?.let { runCatching { DocumentCodec.decode(it) }.getOrNull() }
-            val html = if (own == null) content.html?.let { html -> withContext(Dispatchers.Default) { runCatching { DocumentHtml.read?.invoke(html) }.getOrNull() } } else null
+            val html = if (own == null) content.html?.let { imported(it) } else null
             val source = own ?: html?.takeIf { it.plainText().isNotBlank() || it.blocks.any { b -> b !is Paragraph } }
             val image = content.image
             when {
@@ -654,6 +654,13 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
                 }
             }
         }
+    }
+
+    /** Web content as a document. Its pictures come along as far as the app can keep them. */
+    private suspend fun imported(html: String): RichDocument {
+        val page = withContext(Dispatchers.Default) { HtmlDocument.read(html) }
+        val kept = page.media.filterTo(HashMap()) { (sha, picture) -> host.storeImage(sha, picture.extension, picture.bytes) }
+        return page.document.copy(blocks = page.document.blocks.filter { it !is ImageBlock || it.sha256 in kept })
     }
 
     private fun pasteAs(before: EditState, source: RichDocument, style: PasteStyle) {

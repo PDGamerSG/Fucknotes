@@ -1,5 +1,6 @@
 package com.example.fucknotes.document.ui.engine
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import com.example.fucknotes.document.ui.engine.MathNode.Kind
 
@@ -136,7 +137,7 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
         val above = node.above?.let { box(it, small, depth + 1) }
         val below = node.below?.let { box(it, small, depth + 1) }
         val operator = node.base as? MathNode.Operator
-        if (operator?.stacked == true) {
+        if (operator?.stacked == true || node.stacked) {
             val width = maxOf(base.width, above?.width ?: 0f, below?.width ?: 0f)
             val pad = size * 0.12f
             val ascent = base.ascent + (above?.let { it.height + pad } ?: 0f)
@@ -165,19 +166,25 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
         val rows = node.rows.map { row -> row.map { box(it, size, depth) } }
         val columns = rows.maxOfOrNull { it.size } ?: 0
         val widths = FloatArray(columns) { c -> rows.maxOf { it.getOrNull(c)?.width ?: 0f } }
-        val space = size * 0.8f
+        // Nothing between the two halves of an aligned line but what its sign needs.
+        fun after(c: Int) = if (c == columns - 1) 0f else if (node.columns == MathNode.Columns.PAIRS && c % 2 == 0) size * 0.28f else size * 0.8f
         val lead = size * 0.3f
         val tops = rows.map { row -> maxOf(size * 0.7f, row.maxOfOrNull { it.ascent } ?: 0f) }
         val deeps = rows.map { row -> maxOf(size * 0.25f, row.maxOfOrNull { it.descent } ?: 0f) }
         val height = tops.sum() + deeps.sum() + lead * (rows.size - 1)
         val axis = size * 0.27f
-        val body = MathBox(widths.sum() + space * maxOf(columns - 1, 0), height / 2 + axis, height / 2 - axis) { x, y ->
+        val body = MathBox(widths.sum() + (0 until columns).sumOf { after(it).toDouble() }.toFloat(), height / 2 + axis, height / 2 - axis) { x, y ->
             var top = y - height / 2 - axis
             rows.forEachIndexed { r, row ->
                 var left = x
                 row.forEachIndexed { c, cell ->
-                    cell.draw(this, left + if (node.leftAligned) 0f else (widths[c] - cell.width) / 2, top + tops[r])
-                    left += widths[c] + space
+                    val room = widths[c] - cell.width
+                    cell.draw(this, left + when (node.columns) {
+                        MathNode.Columns.CENTERED -> room / 2
+                        MathNode.Columns.LEFT -> 0f
+                        MathNode.Columns.PAIRS -> if (c % 2 == 0) room else 0f
+                    }, top + tops[r])
+                    left += widths[c] + after(c)
                 }
                 top += tops[r] + deeps[r] + lead
             }
@@ -240,6 +247,28 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
             body.draw(this, x, y)
             line(x, y + body.descent + size * 0.07f, x + body.width, y + body.descent + size * 0.07f, rule)
         }
+        if (node.mark == MathNode.Mark.OVERBRACE || node.mark == MathNode.Mark.UNDERBRACE) {
+            val over = node.mark == MathNode.Mark.OVERBRACE
+            val room = size * 0.35f
+            return MathBox(body.width, body.ascent + if (over) room else 0f, body.descent + if (over) 0f else room) { x, y ->
+                body.draw(this, x, y)
+                // From the ends towards the letters, with the tip away from them.
+                val tip = if (over) y - body.ascent - room * 0.9f else y + body.descent + room * 0.9f
+                val feet = if (over) y - body.ascent - room * 0.15f else y + body.descent + room * 0.15f
+                val spine = (tip + feet) / 2
+                val bend = minOf(room * 0.4f, body.width / 6)
+                val middle = x + body.width / 2
+                path(Path().apply {
+                    moveTo(x, feet)
+                    quadraticTo(x, spine, x + bend, spine)
+                    lineTo(middle - bend, spine)
+                    quadraticTo(middle, spine, middle, tip)
+                    quadraticTo(middle, spine, middle + bend, spine)
+                    lineTo(x + body.width - bend, spine)
+                    quadraticTo(x + body.width, spine, x + body.width, feet)
+                }, rule)
+            }
+        }
         return MathBox(body.width, body.ascent + size * 0.2f, body.descent) { x, y ->
             body.draw(this, x, y)
             val top = y - body.ascent - size * 0.08f
@@ -249,6 +278,12 @@ internal class EquationLayout(private val shape: (text: String, size: Float, ita
                 MathNode.Mark.BAR -> line(x, top, x + body.width, top, rule)
                 MathNode.Mark.DOT -> line(middle - rule, top, middle + rule, top, rule * 2)
                 MathNode.Mark.DOUBLE_DOT -> { line(middle - rule * 3, top, middle - rule, top, rule * 2); line(middle + rule, top, middle + rule * 3, top, rule * 2) }
+                MathNode.Mark.TRIPLE_DOT -> for (at in -2..2 step 2) line(middle + rule * (at * 1.6f - 1), top, middle + rule * (at * 1.6f + 1), top, rule * 2)
+                MathNode.Mark.CHECK -> path(Path().apply { moveTo(middle - reach, top - size * 0.12f); lineTo(middle, top); lineTo(middle + reach, top - size * 0.12f) }, rule)
+                MathNode.Mark.BREVE -> path(Path().apply { moveTo(middle - size * 0.15f, top - size * 0.12f); quadraticTo(middle, top + size * 0.1f, middle + size * 0.15f, top - size * 0.12f) }, rule)
+                MathNode.Mark.ACUTE -> line(middle - size * 0.05f, top, middle + size * 0.1f, top - size * 0.14f, rule)
+                MathNode.Mark.GRAVE -> line(middle + size * 0.05f, top, middle - size * 0.1f, top - size * 0.14f, rule)
+                MathNode.Mark.RING -> path(Path().apply { addOval(Rect(middle - size * 0.08f, top - size * 0.13f, middle + size * 0.08f, top + size * 0.03f)) }, rule)
                 MathNode.Mark.HAT -> path(Path().apply { moveTo(middle - reach, top); lineTo(middle, top - size * 0.12f); lineTo(middle + reach, top) }, rule)
                 MathNode.Mark.TILDE -> path(Path().apply { moveTo(middle - reach, top); cubicTo(middle - reach / 2, top - size * 0.16f, middle + reach / 2, top + size * 0.08f, middle + reach, top - size * 0.08f) }, rule)
                 else -> path(Path().apply {

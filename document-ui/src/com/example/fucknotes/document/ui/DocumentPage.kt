@@ -53,15 +53,6 @@ data class PageLink(val left: Float, val top: Float, val right: Float, val botto
 /** Lays the whole document out and loads its pictures. Off the main thread; the result can be drawn on any one thread. */
 suspend fun layOutPages(document: RichDocument, host: DocumentHost, resolver: FontFamily.Resolver): DocumentPages = printedPages(document, host, resolver)
 
-/**
- * Web content to and from documents, for the clipboard. The app sets both to the converter of
- * `:document`; without them, only words come in from other programs and go out to them.
- */
-object DocumentHtml {
-    var read: ((html: String) -> RichDocument)? = null
-    var write: ((document: RichDocument) -> String)? = null
-}
-
 /** Mouse pointers only some platforms have. A desktop app provides its own; elsewhere a cross will do. */
 data class ResizeCursors(
     val horizontal: PointerIcon = PointerIcon.Crosshair, val vertical: PointerIcon = PointerIcon.Crosshair,

@@ -28,6 +28,9 @@ internal class TypingField(private val editing: Editing) {
     /** What the field shows. The keyboard's composition lives in here and nowhere else. */
     var value by mutableStateOf(TextFieldValue())
         private set
+    private var focused = false
+    /** What was selected before the field last let go of its own selection. */
+    private var released: DocSelection? = null
     private var block: String? = null
 
     /** The selection is not inside one paragraph: a picture, cells, or several paragraphs. */
@@ -47,11 +50,26 @@ internal class TypingField(private val editing: Editing) {
         block = editing.state.caret.block
     }
 
+    /**
+     * A text field that loses the focus lets go of its selection, and says so just before or just
+     * after. The document's selection stays: a form or a menu is about to use it.
+     */
+    fun focus(now: Boolean) {
+        focused = now
+        if (!now) released?.let(editing::select)
+        released = null
+    }
+
+    /** A frame has passed, so a selection let go of before it was the keyboard's wish. */
+    fun settled() { released = null }
+
     fun changed(next: TextFieldValue) {
         val old = value
         value = next
         if (editing.readOnly) { value = old; return }
         if (next.text == old.text) {
+            if (!focused) { value = old; return }
+            released = editing.state.selection.takeIf { !it.collapsed && next.selection.collapsed }
             // The keyboard moved the cursor, as by a swipe over its space bar.
             if (next.selection != old.selection && !across) {
                 val length = paragraph?.text?.length ?: 0

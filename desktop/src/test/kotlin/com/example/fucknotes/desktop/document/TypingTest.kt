@@ -20,6 +20,8 @@ import com.example.fucknotes.document.edit.EditState
 import com.example.fucknotes.document.edit.formatAt
 import com.example.fucknotes.document.edit.length
 import com.example.fucknotes.document.edit.listNumbers
+import com.example.fucknotes.document.pictures
+import com.example.fucknotes.document.ui.ClipboardContent
 import com.example.fucknotes.document.ui.PageRequest
 import com.example.fucknotes.document.ui.engine.TypingField
 import org.junit.Assert.assertEquals
@@ -156,5 +158,24 @@ class TypingTest {
         assertTrue(pasted.spans.isEmpty())
         press(Key.Z, main = true)
         assertEquals(listOf("bold", ""), texts)
+    }
+
+    @Test fun webContentIsPastedAndCopied() = desk(words("start ")) {
+        val dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        host.clipboard = ClipboardContent("ignored", "<h1>Title</h1><p>some <b>bold</b> words</p><ul><li>one</li><li>two</li></ul><table border=1><tr><td>depth</td><td>2 m</td></tr></table><img src=\"data:image/png;base64,$dot\">")
+        press(Key.DirectionDown, main = true)
+        press(Key.V, main = true)
+        rest()
+        assertEquals(listOf("start Title", "some bold words", "one", "two"), texts.take(4))
+        val bold = document.blocks.filterIsInstance<Paragraph>()[1].spans.single { it.format.bold == true }
+        assertEquals("bold", "some bold words".substring(bold.start, bold.end))
+        assertTrue(document.blocks.any { it is TableBlock })
+        assertEquals(host.stored.keys, document.pictures().map { it.sha256 }.toSet())
+        assertEquals(1, host.stored.size)
+
+        press(Key.A, main = true); press(Key.C, main = true)
+        rest()
+        val html = checkNotNull(host.clipboard?.html)
+        assertTrue(html, "bold" in html && "<table" in html && "<li" in html)
     }
 }

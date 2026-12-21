@@ -2,6 +2,7 @@ package com.example.fucknotes.desktop.document
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import com.example.fucknotes.desktop.document.toolbar.testFonts
 import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.edit.DocPosition
 import com.example.fucknotes.document.edit.DocSelection
@@ -25,7 +26,7 @@ class EditorBenchmark {
         assumeTrue(System.getenv("DOCUMENT_BENCHMARK") != null)
         ImageComposeScene(1, 1).close()
         val document = longDocument(100_000)
-        val typesetter = Typesetter(Shaper(createFontFamilyResolver(), FolderFonts) { "" })
+        val typesetter = Typesetter(Shaper(createFontFamilyResolver(), testFonts) { "" })
         val engine = LayoutEngine(typesetter)
         val begin = System.nanoTime()
         var firstPages = 0L
