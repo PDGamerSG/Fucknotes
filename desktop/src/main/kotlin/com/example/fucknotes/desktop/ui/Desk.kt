@@ -54,6 +54,8 @@ internal sealed interface DeskDialog {
 internal interface OpenEditor {
     /** Null: back to the actual size. */
     fun zoom(by: Float?)
+    /** Puts pictures dropped on the window into the note; false when it has no place for them. */
+    fun take(pictures: List<java.nio.file.Path>): Boolean
 }
 
 internal enum class SettingsPage(val label: String) { GENERAL("General"), PAPER("Paper"), SYNC("Account and sync"), ABOUT("About") }

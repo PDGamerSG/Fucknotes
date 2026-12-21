@@ -63,9 +63,13 @@ import com.example.fucknotes.desktop.library.folderPath
 import com.example.fucknotes.desktop.night
 import com.example.fucknotes.document.ui.DocumentController
 import com.example.fucknotes.sync.MediaRef
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.nameWithoutExtension
 import kotlin.math.roundToInt
 
 /** Everything the editors share for as long as a library is open. */
@@ -134,11 +138,25 @@ private fun Editor(bench: Workbench, session: NoteSession, tab: Tab, head: NoteH
     val zoom = desk.zoom(tab)
     val focus = remember { FocusRequester() }
     var document by remember { mutableStateOf<DocumentController?>(null) }
+    val host = remember(session) {
+        if (head.type != "DOCUMENT") null
+        else DesktopDocumentHost(desk.library.store, scope, bench.dialogs, session.note.value.title, bench.author, { desk.say(it, problem = true) })
+    }
     val magnification = LocalMagnification.current
     if (front) {
         LaunchedEffect(document, magnification) { magnification.collect { by -> document?.let { it.setZoom(it.zoom * by) } ?: zoom.change(by) } }
         DisposableEffect(document) {
             val editor = object : OpenEditor {
+                override fun take(pictures: List<Path>): Boolean {
+                    val document = document
+                    when {
+                        readOnly -> return false
+                        document != null && host != null -> desk.act { for (path in pictures) host.keep(withContext(Dispatchers.IO) { Files.readAllBytes(path) }, path.nameWithoutExtension)?.let(document::perform) }
+                        head.type == "TEXT" || head.type == "CHECKLIST" -> desk.act { bench.files.attach(session, pictures) }
+                        else -> return false
+                    }
+                    return true
+                }
                 override fun zoom(by: Float?) {
                     val document = document
                     if (document != null) document.setZoom(if (by == null) 1f else document.zoom * by)
@@ -158,10 +176,7 @@ private fun Editor(bench: Workbench, session: NoteSession, tab: Tab, head: NoteH
     if (readOnly) TrashBanner(desk, head.uid)
     when {
         head.isInk -> InkPane(session, bench.assets, zoom, night, readOnly, Modifier.fillMaxSize())
-        head.type == "DOCUMENT" -> {
-            val host = remember(session) { DesktopDocumentHost(desk.library.store, scope, bench.dialogs, session.note.value.title, bench.author, { desk.say(it, problem = true) }) }
-            DocumentPane(session, host, night, readOnly) { document = it }
-        }
+        host != null -> DocumentPane(session, host, night, readOnly) { document = it }
         head.type == "CHECKLIST" -> ChecklistEditor(session, bench.assets, zoom, night, readOnly, actions)
         else -> TextEditor(session, bench.assets, zoom, night, readOnly, focus, actions)
     }

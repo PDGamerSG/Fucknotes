@@ -63,7 +63,7 @@ fun main(args: Array<String>) {
         val scope = rememberCoroutineScope()
         fun quit(response: QuitResponse? = null) {
             scope.launch {
-                app.close()
+                if (!app.close()) { response?.cancelQuit(); return@launch }
                 instance.close()
                 exitApplication()
                 response?.performQuit()
@@ -75,7 +75,7 @@ fun main(args: Array<String>) {
         val lessMotion by produceState(false) { value = withContext(Dispatchers.IO) { systemWantsLessMotion() } }
         // The keys go to the app after the focused editor has had its chance at them.
         val keys = remember { { event: KeyEvent -> platform != "macos" && app.key(event) } }
-        Window({ quit() }, state, visible = !app.closing, title = "Fucknotes", icon = icon, onKeyEvent = keys) {
+        Window({ quit() }, state, visible = !app.hidden, title = "Fucknotes", icon = icon, onKeyEvent = keys) {
             blendTitleBar(window.rootPane, dark)
             val magnification = remember { MutableSharedFlow<Float>(extraBufferCapacity = 16) }
             DisposableEffect(window) {

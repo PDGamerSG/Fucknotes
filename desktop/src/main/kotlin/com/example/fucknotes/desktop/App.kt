@@ -16,7 +16,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -54,6 +53,7 @@ import com.example.fucknotes.desktop.ui.runShortcut
 import com.example.fucknotes.sync.RemoteStore
 import com.example.fucknotes.sync.SyncStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,6 +62,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Frame
@@ -88,13 +90,20 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val dialogs = FileDialogs { window }
     var window: Frame? = null
-    var quit: (QuitResponse?) -> Unit = {}
+    var quit: (QuitResponse?) -> Unit = { it?.performQuit() }
 
     var library by mutableStateOf<OpenLibrary?>(null)
         private set
     /** While true no editor is on screen: each has put its last words into its note. */
     var closing by mutableStateOf(false)
         private set
+    /** The window has nothing more to show while the last changes go out. */
+    var hidden by mutableStateOf(false)
+        private set
+    private var cleared = CompletableDeferred<Unit>()
+    private val leaving = Mutex()
+    private var quitting = false
+    private var loseChanges = false
     var starting by mutableStateOf(true)
         private set
     var busy by mutableStateOf(false)
@@ -165,19 +174,23 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
     }
 
     /** Takes the editors off the screen, writes everything, and closes the library's files. */
-    private suspend fun detach() {
-        val open = library ?: return
-        closing = true
-        withFrames(2)
+    private suspend fun detach() = leaving.withLock {
+        val open = library ?: return@withLock
+        clearScreen()
         engineJob?.cancelAndJoin()
         open.session.library.shutDown()
         library = null
         closing = false
     }
 
-    private suspend fun withFrames(count: Int) { repeat(count) { withTimeoutOrNull(500) { frames.first() } } }
-    /** One value for every frame the window has drawn. */
-    val frames = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** An editor hands in its last words as it goes. A minimised window may not get to draw, so this does not wait forever. */
+    private suspend fun clearScreen() {
+        cleared = CompletableDeferred()
+        closing = true
+        withTimeoutOrNull(1_500) { cleared.await() }
+    }
+
+    fun screenCleared() { cleared.complete(Unit) }
 
     fun signIn() {
         if (busy) return
@@ -224,20 +237,35 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
         }
     }
 
-    /** Before the app ends: every word on disk, and a moment for the last changes to reach the account. */
-    suspend fun close() {
-        if (closing) return
-        val open = library
-        closing = true
-        withFrames(2)
-        settings.save()
-        if (open == null) return
-        runCatching { open.session.library.flush() }
-        if (open.session.engine?.status?.value?.phase in listOf(SyncStatus.Phase.SYNCING, SyncStatus.Phase.IDLE)) {
-            withTimeoutOrNull(LAST_SYNC_MS) { open.session.store.pending.first { it == 0 } }
+    /**
+     * Before the app ends: every word on disk, and a moment for the last changes to reach the account.
+     * False when the app has to stay, because something could not be saved.
+     */
+    suspend fun close(): Boolean {
+        if (quitting) return false
+        quitting = true
+        return leaving.withLock {
+            settings.save()
+            val open = library ?: return@withLock true
+            clearScreen()
+            val failure = runCatching { open.session.library.flush() }.exceptionOrNull()
+            if (failure != null && !loseChanges) {
+                closing = false
+                quitting = false
+                open.desk.dialog = DeskDialog.Confirm("Your last changes are not saved", "${failure.message ?: "The disk did not take them."} Make room or check the disk, and they will be saved.", "Quit and lose them") {
+                    loseChanges = true
+                    quit(null)
+                }
+                return@withLock false
+            }
+            hidden = true
+            if (open.session.engine?.status?.value?.phase in listOf(SyncStatus.Phase.SYNCING, SyncStatus.Phase.IDLE)) {
+                withTimeoutOrNull(LAST_SYNC_MS) { open.session.store.pending.first { it == 0 } }
+            }
+            engineJob?.cancelAndJoin()
+            runCatching { open.session.library.shutDown() }
+            true
         }
-        engineJob?.cancelAndJoin()
-        runCatching { open.session.library.shutDown() }
     }
 
     fun focused(now: Boolean) {
@@ -262,12 +290,8 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
         val open = library
         if (open == null) { waiting = waiting + files; return }
         val desk = open.desk
-        val front = desk.currentNote
-        val session = front?.let { desk.library.session(it.uid) }
-        if (session != null && front.type in listOf("TEXT", "CHECKLIST") && front.deletedAt == null && files.all { it.extension.lowercase() in PICTURES }) {
-            desk.act { open.bench.files.attach(session, files) }
-            return
-        }
+        // Pictures go into the note that is open, if it can hold them. Anything else becomes a note.
+        if (files.all { it.extension.lowercase() in PICTURES } && desk.editor?.take(files) == true) return
         desk.work("Importing…") { progress ->
             val place = desk.place
             val read = open.bench.files.import(files, (place as? Place.Folder)?.uid, listOfNotNull((place as? Place.Tag)?.name), progress)
@@ -337,9 +361,10 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
 
 @Composable
 internal fun FrameWindowScope.App(app: AppState, window: WindowState) {
-    LaunchedEffect(app) { while (true) { withFrameNanos { }; app.frames.tryEmit(Unit); delay(8) } }
     val open = app.library
     if (open == null || app.closing) {
+        // By the time this runs, the editors are gone and what they had is in their notes.
+        LaunchedEffect(app.closing) { if (app.closing) app.screenCleared() }
         Box(Modifier.fillMaxSize().background(LocalColors.current.shelf)) {
             if (!app.starting && !app.closing) Welcome(app.available, app.busy, app.message, app::signIn, app::stayLocal)
         }
