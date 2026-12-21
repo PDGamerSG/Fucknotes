@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.fucknotes.data.model.PageAppearance
 import com.example.fucknotes.document.Align
 import com.example.fucknotes.document.CharFormat
+import com.example.fucknotes.document.ContentsBlock
 import com.example.fucknotes.document.ImageBlock
 import com.example.fucknotes.document.PageBreakBlock
 import com.example.fucknotes.document.Paragraph
@@ -34,6 +35,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.zip.ZipFile
 
 /** Documents as files: out in every format, and in again. */
 @RunWith(AndroidJUnit4::class)
@@ -114,6 +116,20 @@ class DocumentFilesTest {
         val id = DocumentFileImporter(context).import(Uri.fromFile(file), DocumentType.Kind.TEXT, null) {}.also(notes::add)
         assertEquals("shopping", repo.getNote(id)!!.title)
         assertEquals(listOf("one", "two", "", "three"), documents.read(repo.getNote(id)!!).document.blocks.map { (it as Paragraph).text })
+        file.delete()
+        Unit
+    }
+
+    @Test fun aWordFilesTableOfContentsKnowsItsPages() = runBlocking {
+        val document = RichDocument(blocks = listOf(
+            ContentsBlock(), Paragraph(text = "First", format = ParagraphFormat(style = "Heading 1")), PageBreakBlock(),
+            Paragraph(text = "Second", format = ParagraphFormat(style = "Heading 1")), Paragraph(text = "end"),
+        ))
+        val file = exporter.export(repo.getNote(documents.create(null, "Contents", document).also(notes::add))!!, ExportFormat.DOCX)
+        val xml = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString() }
+        val contents = xml.substring(0, xml.lastIndexOf("Second")).replace(Regex("<w:instrText[^>]*>[^<]*</w:instrText>"), "")
+        val numbers = Regex("<w:t[^>]*>(\\d+)</w:t>").findAll(contents).map { it.groupValues[1] }.toList()
+        assertEquals(contents, listOf("1", "2"), numbers)
         file.delete()
         Unit
     }

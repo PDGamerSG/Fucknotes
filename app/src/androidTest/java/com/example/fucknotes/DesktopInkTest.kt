@@ -43,8 +43,12 @@ class DesktopInkTest {
         val strokes = InkCodec.decode(drawing)
         // As an autosave does, with the bytes it was read from still at hand.
         compare(InkCodec.decode(InkCodec.encode(strokes)))
-        // And with every stroke written out by this device's own library.
-        compare(InkCodec.decode(InkCodec.encode(strokes.map { InkCodec.recolor(it, it.stroke.brush.colorIntArgb) })))
+        // And with every stroke written out by this device's own library. It keeps a coarser grid
+        // than the desktop, so points move a little the first time, and must not creep after that.
+        fun rewritten(from: List<InkStroke>) = InkCodec.decode(InkCodec.encode(from.map { InkCodec.recolor(it, it.stroke.brush.colorIntArgb) }))
+        val once = rewritten(strokes)
+        compare(once, rounding = 0.1f)
+        compare(rewritten(rewritten(rewritten(once))), rounding = 0.1f)
         assertEquals(strokes.size + 1, InkCodec.decode(InkCodec.append(drawing, strokes.take(1))).size)
     }
 
@@ -60,7 +64,7 @@ class DesktopInkTest {
         }
     }
 
-    private fun compare(strokes: List<InkStroke>) = strokes.zip(looks).forEachIndexed { i, (ink, look) ->
+    private fun compare(strokes: List<InkStroke>, rounding: Float = 0.001f) = strokes.zip(looks).forEachIndexed { i, (ink, look) ->
         val name = "$i ${ink.tool} ${ink.shape}"
         val brush = ink.stroke.brush
         assertEquals(name, look.text("tool"), ink.tool.name)
@@ -71,8 +75,8 @@ class DesktopInkTest {
         val path = look.numbers("path")
         for (p in 0 until ink.stroke.inputs.size) {
             val input = ink.stroke.inputs.get(p)
-            assertEquals("$name point $p", path[2 * p], input.x, 0.01f)
-            assertEquals("$name point $p", path[2 * p + 1], input.y, 0.01f)
+            assertEquals("$name point $p", path[2 * p], input.x, rounding)
+            assertEquals("$name point $p", path[2 * p + 1], input.y, rounding)
         }
         // The two apps work the outline out on their own; a reader should not see a difference.
         val box = checkNotNull(ink.bounds) { name }
