@@ -185,7 +185,12 @@ class Bench:
 
     def locate(self):
         self.shelf()
-        self.tiles = self.d.nodes()
+        for _ in range(12):
+            self.tiles = self.d.nodes()
+            if "Bench small" in self.tiles:
+                return
+            time.sleep(3)
+        raise SystemExit("The generated notes are not on the shelf. Was the app seeded?")
 
     def open_at(self, title):
         self.d.command("clear")
@@ -231,22 +236,32 @@ class Bench:
             time.sleep(.6)
         self.put("start.hot_ms", spread(hot))
 
-    def opening(self, title, wait):
+    def ready(self, at, rest):
+        """The events once the note opened at [at] says all its ink is there, and [rest] seconds more.
+        A slow machine can take minutes over the largest notebook; a fixed wait would cut it off."""
+        for _ in range(90):
+            time.sleep(2)
+            if self.d.events().mark("ready", at):
+                break
+        time.sleep(rest)
+        return self.d.events()
+
+    def opening(self, title):
         """The first ever opening, one after a restart, and one straight after leaving."""
         for kind in ("first", "restart", "again"):
-            page, ready, lost, work = [], [], [], []
+            page, ready, lost, work, all_work = [], [], [], [], []
             for _ in range(self.runs["open"]):
                 if kind == "first":
                     self.d.command("forget")
                 if kind != "again":
                     self.shelf()
                 at = self.open_at(title)
-                time.sleep(wait if kind == "first" else min(wait, 4))
-                e = self.d.events()
+                e = self.ready(at, 4 if kind == "first" else 2)
                 page.append(e.until("page", at))
                 ready.append(e.until("ready", at))
                 got = e.mark("ready", at)
                 work.append(e.work(end="ready"))
+                all_work.append(e.work())
                 if got:
                     during = e.between(at, got[0] + 200_000_000)
                     lost.append(max([f["total"] / 1e6 for f in during], default=0))
@@ -257,6 +272,8 @@ class Bench:
             self.put(name + ".ready_ms", spread(ready))
             self.put(name + ".longest_frame_ms", spread(lost))
             self.put(name + ".work", works(work))
+            # With whatever the app leaves for after the page can be used.
+            self.put(name + ".settled.work", works(all_work))
 
     def moving(self, name, *gestures, settle=1.0):
         """Frame times over several rounds of the same gestures; one round per number of spread."""
@@ -287,8 +304,7 @@ class Bench:
 
     def page(self, title):
         self.shelf()
-        self.open_at(title)
-        time.sleep(6)
+        self.ready(self.open_at(title), 3)
         x, low, high = self.w // 2, int(self.h * .8), int(self.h * .3)
         key = title.replace("Bench ", "")
         self.moving(f"page.{key}.fling", *[f"fling:{x}:{low}:{x}:{high}:140", "wait:450"] * 4, *[f"fling:{x}:{high}:{x}:{low}:140", "wait:450"] * 4)
@@ -298,8 +314,7 @@ class Bench:
     def pen(self, title):
         """Handwriting: the frames meanwhile, the frame each lift lands in, and the save after it."""
         self.shelf()
-        self.open_at(title)
-        time.sleep(6)
+        self.ready(self.open_at(title), 3)
         key = title.replace("Bench ", "")
         self.d.command("watch-pen")
         written, lifted, saves, work, wet = [], [], [], [], []
@@ -329,8 +344,7 @@ class Bench:
     def eraser(self, title):
         """The pen's button swaps in the eraser, as on the owner's pen."""
         self.shelf()
-        self.open_at(title)
-        time.sleep(6)
+        self.ready(self.open_at(title), 3)
         self.d.sh("input stylus keyevent KEYCODE_PAGE_DOWN")
         time.sleep(.5)
         w, h = self.w, self.h
@@ -412,11 +426,15 @@ class Bench:
         self.shelf()
         self.d.command("costs", "--es title " + title.replace(" ", "_"))
         time.sleep(2)  # The app takes the last run's answer away first.
-        for _ in range(90):
+        for _ in range(300):
             time.sleep(2)
             text = self.d.sh(f"cat {FILES}/costs.txt 2>/dev/null || true")
             if text:
                 break
+            if not self.d.sh(f"pidof {PKG} || true").strip():
+                raise SystemExit("The app was stopped before it had measured the costs.")
+        else:
+            raise SystemExit("The costs never came back.")
         for line in text.splitlines():
             name, *rest = line.split()
             if "cpu" in rest:
@@ -433,8 +451,7 @@ class Bench:
             return round(int(total.group(1)) / 1024)
         self.shelf()
         self.put("memory.shelf_mb", used())
-        self.open_at(title)
-        time.sleep(7)
+        self.ready(self.open_at(title), 4)
         self.put(f"memory.{title.replace('Bench ', '')}_mb", used())
 
 
@@ -502,11 +519,11 @@ def main():
         b.locate()
         if "costs" in want: b.costs("Bench 25k")
         if "open" in want:
-            b.opening("Bench small", 2)
-            b.opening("Bench 5k", 6)
-            b.opening("Bench 25k", 14)
-            b.opening("Bench text", 2)
-            b.opening("Bench list", 5)
+            b.opening("Bench small")
+            b.opening("Bench 5k")
+            b.opening("Bench 25k")
+            b.opening("Bench text")
+            b.opening("Bench list")
         if "shelf" in want: b.scrolling()
         if "page" in want: b.page("Bench 5k"); b.page("Bench 25k")
         if "tabs" in want: b.tabs("Bench 1k", "Bench 5k")
