@@ -13,11 +13,13 @@ import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.drive.DriveAuth
 import com.example.fucknotes.drive.DriveAuthorization
+import com.example.fucknotes.sync.Ancestor
 import com.example.fucknotes.sync.Base
 import com.example.fucknotes.sync.DriveRemote
 import com.example.fucknotes.sync.OpenNotes
 import com.example.fucknotes.sync.RemoteStore
 import com.example.fucknotes.sync.RoomLocalStore
+import com.example.fucknotes.sync.StateHash
 import com.example.fucknotes.sync.SyncService
 import com.example.fucknotes.sync.SyncSessionEngine
 import com.example.fucknotes.sync.SyncStatus
@@ -83,7 +85,7 @@ class SyncResumeTest {
             val removed = repo.createNote(NoteType.TEXT, null, "Deleted note")
             local.items().forEach {
                 val doc = checkNotNull(local.load(it.kind, it.uid))
-                local.markSynced(it.kind, it.uid, doc.stamp, Base("base-${it.uid}", listOf("ancestor"), doc.doc.hash()))
+                local.markSynced(it.kind, it.uid, doc.stamp, Base("base-${it.uid}", listOf(Ancestor("ancestor", StateHash("", ""))), doc.doc.hash()))
             }
             repo.deleteForever(listOf(removed))
             val bookkeeping = db.syncDao().items().toSet()

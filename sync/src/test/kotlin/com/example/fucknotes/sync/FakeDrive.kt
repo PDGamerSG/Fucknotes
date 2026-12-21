@@ -36,7 +36,9 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
     @Volatile var rejectedToken: String? = null
     @Volatile var requests = 0
 
-    private val server = HttpServer.create(InetSocketAddress(port), 0).apply {
+    // Loopback only: on a wildcard address another program can hold the same port on 127.0.0.1 and
+    // answer in our place. An emulator still reaches it as 10.0.2.2.
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 0).apply {
         executor = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
         createContext("/") { exchange -> exchange.use { runCatching { answer(it) }.onFailure { e -> e.printStackTrace(); runCatching { exchange.reply(500, "{}") } } } }
         start()
