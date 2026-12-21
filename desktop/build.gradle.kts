@@ -25,9 +25,12 @@ dependencies {
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.compose.material3:material3:1.13.0")
     implementation("com.github.javakeyring:java-keyring:1.0.4")
+    // Reads PDF files into notebooks, writes notes as PDF, and prints.
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(project(":sync", "fakes"))
     for (module in listOf("storage", "strokes", "nativeloader", "brush", "geometry")) {
         testImplementation("androidx.ink:ink-$module-jvm:1.1.0-alpha14")
     }
@@ -75,8 +78,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Fucknotes"
-            packageVersion = "1.3.0"
-            description = "Read the notes synced from your phone or tablet"
+            packageVersion = "1.4.0"
+            description = "Notebooks, documents and notes on all your devices"
             modules("java.net.http", "jdk.httpserver", "jdk.security.auth", "jdk.crypto.ec", "jdk.unsupported")
             macOS {
                 bundleID = "com.example.fucknotes.desktop"
@@ -90,9 +93,17 @@ compose.desktop {
 
 tasks.register<JavaExec>("screenshots") {
     group = "verification"
-    description = "Render the sample desktop library off-screen"
+    description = "Render the sample desktop library off-screen: -Pshots=<names, comma separated>"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "com.example.fucknotes.desktop.ScreenshotsKt"
     systemProperty("java.awt.headless", "true")
-    args(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    args(listOf(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath) + providers.gradleProperty("shots").orNull?.split(',').orEmpty())
+}
+
+tasks.register<JavaExec>("libraryBench") {
+    group = "verification"
+    description = "Time opening a large generated library: -Plibrary=<folder>"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.LibraryBenchKt"
+    args(providers.gradleProperty("library").orNull ?: layout.buildDirectory.dir("bench-library").get().asFile.absolutePath)
 }
