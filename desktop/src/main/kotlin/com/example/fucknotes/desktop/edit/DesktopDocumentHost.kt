@@ -5,6 +5,10 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.example.fucknotes.desktop.FileLocalStore
 import com.example.fucknotes.desktop.files.FileDialogs
 import com.example.fucknotes.desktop.platform
+import com.example.fucknotes.document.DocumentCodec
+import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.formats.HtmlDocument
+import com.example.fucknotes.document.pictures
 import com.example.fucknotes.document.ui.ClipboardContent
 import com.example.fucknotes.document.ui.DocumentCommand
 import com.example.fucknotes.document.ui.DocumentFonts
@@ -105,9 +109,24 @@ internal class DesktopDocumentHost(
         else ClipboardContent(text.orEmpty(), html, document, picture)
     }
 
+    /** What was copied on a web page or in Word, with the pictures that came along in it kept as our own. */
+    suspend fun fromPage(html: String): RichDocument {
+        val read = HtmlDocument.read(html) { null }
+        for ((sha, file) in read.media) check(store.addMedia(file.bytes) == sha)
+        return read.document
+    }
+
+    /** For other programs, with the pictures inside, as they cannot look into our library. */
+    private suspend fun toPage(document: String): String? = runCatching {
+        val copied = DocumentCodec.decode(document)
+        val pictures = copied.pictures().associate { it.sha256 to store.blob(MediaRef(it.sha256, it.extension, "IMAGE")) }
+        HtmlDocument.write(copied) { sha -> pictures[sha]?.readBytes() }
+    }.getOrNull()
+
     override suspend fun writeClipboard(content: ClipboardContent) = withContext(Dispatchers.IO) {
         val picture = content.image?.let { image -> store.blob(MediaRef(image.sha256, image.extension, "IMAGE"))?.let { runCatching { ImageIO.read(it) }.getOrNull() } }
-        runCatching { clipboard().setContents(Copied(content, picture), null) }.onFailure { onProblem("The clipboard is busy. Try again.") }
+        val html = content.document?.let { toPage(it) } ?: content.html
+        runCatching { clipboard().setContents(Copied(content.copy(html = html), picture), null) }.onFailure { onProblem("The clipboard is busy. Try again.") }
         Unit
     }
 
