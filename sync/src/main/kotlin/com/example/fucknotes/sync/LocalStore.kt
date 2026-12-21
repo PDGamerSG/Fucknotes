@@ -6,7 +6,7 @@ import java.io.File
 
 /** The remote version a local item was last level with. */
 @Serializable
-data class Base(val rev: String, val ancestors: List<String>, val hash: StateHash)
+data class Base(val rev: String, val ancestors: List<Ancestor>, val hash: StateHash)
 
 /**
  * One local folder or note, without its contents.

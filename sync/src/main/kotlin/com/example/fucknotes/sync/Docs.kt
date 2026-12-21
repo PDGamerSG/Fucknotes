@@ -116,6 +116,10 @@ data class DeviceInfo(
     companion object { const val ONLINE_WINDOW_MS = 150_000L }
 }
 
+/** An earlier version, with its state, so a merge can tell which side changed what. */
+@Serializable
+data class Ancestor(val rev: String, val hash: StateHash)
+
 /**
  * One immutable version of an item, as stored remotely. A change is a new file whose [ancestors]
  * name what it replaces, newest first; nothing is ever overwritten, so two devices writing at the
@@ -125,13 +129,17 @@ data class DeviceInfo(
 data class Revision(
     val format: Int = FORMAT,
     val rev: String,
-    val ancestors: List<String> = emptyList(),
+    val ancestors: List<Ancestor> = emptyList(),
+    /** Name of the device that wrote it. */
     val device: String = "",
     val hash: StateHash = StateHash("", ""),
     /** Both null: the item was deleted for good. */
     val note: NoteDoc? = null,
     val folder: FolderDoc? = null,
 ) {
+    /** The bytes arrived but do not make a version this build can use. */
+    class Damaged(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
     val doc: Doc? get() = note ?: folder
 
     fun encode(): ByteArray = ByteArrayOutputStream().also { out ->
@@ -140,11 +148,17 @@ data class Revision(
 
     companion object {
         const val FORMAT = 1
-        const val MAX_ANCESTORS = 100
+        const val MAX_ANCESTORS = 40
 
-        fun decode(bytes: ByteArray): Revision =
-            GZIPInputStream(ByteArrayInputStream(bytes)).use { syncJson.decodeFromString<Revision>(it.readBytes().decodeToString()) }
-                .also { check(it.format <= FORMAT) { "This note was saved by a newer version of the app. Update to open it." } }
+        fun decode(bytes: ByteArray): Revision {
+            val revision = try {
+                GZIPInputStream(ByteArrayInputStream(bytes)).use { syncJson.decodeFromString<Revision>(it.readBytes().decodeToString()) }
+            } catch (error: Exception) {
+                throw Damaged("a saved version cannot be read", error)
+            }
+            if (revision.format > FORMAT) throw Damaged("it was saved by a newer version of the app. Update to open it.")
+            return revision
+        }
     }
 }
 

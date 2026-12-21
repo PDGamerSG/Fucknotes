@@ -21,3 +21,10 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+// A stand-in for Google Drive on this machine, for trying the apps against each other.
+tasks.register<JavaExec>("fakeDrive") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "com.example.fucknotes.sync.FakeDriveKt"
+    args = listOf(providers.gradleProperty("port").getOrElse("8099"))
+}
