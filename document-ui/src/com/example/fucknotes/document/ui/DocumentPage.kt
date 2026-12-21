@@ -2,6 +2,7 @@ package com.example.fucknotes.document.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,7 +30,9 @@ fun rememberDocumentController(
     val scope = rememberCoroutineScope()
     val changed by rememberUpdatedState(onChange)
     // Later values of [initial] are what this controller itself reported; it is opened only once.
-    return remember(host, readOnly) { Editing(initial, host, resolver, readOnly, scope) { changed(it) } }
+    val editing = remember(host, readOnly) { Editing(initial, host, resolver, readOnly, scope) { changed(it) } }
+    LaunchedEffect(editing) { editing.open() }
+    return editing
 }
 
 /** The desk with the pages on it: scrolling, zooming, caret, selection, handles, typing. */

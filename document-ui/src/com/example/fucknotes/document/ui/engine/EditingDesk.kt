@@ -77,7 +77,7 @@ internal fun EditingDesk(editing: Editing, modifier: Modifier, night: Boolean) {
         .onPreviewKeyEvent { event ->
             shortcuts.handle(event, field.value.composition != null, editing.view.height / editing.view.scale * 0.9f).also { if (it) pointer.bar = false }
         }) {
-        HiddenField(editing, field, focus) { focused = it }
+        HiddenField(editing, field, focus) { focused = it; pointer.focused = it }
         Box(Modifier.fillMaxSize().pointerHoverIcon(pointerFor(pointer, editing)).pointerInput(editing) { with(pointer) { run() } }.testTag(DESK_TAG).deskSemantics(editing)) {
             Sheets(editing, pointer, night)
             Marks(editing, pointer, focused, night)
@@ -123,12 +123,18 @@ private fun pointerFor(pointer: PointerWork, editing: Editing): PointerIcon {
 private fun HiddenField(editing: Editing, field: TypingField, focus: FocusRequester, onFocus: (Boolean) -> Unit) {
     val density = LocalDensity.current
     LaunchedEffect(editing) { snapshotFlow { editing.state }.collect { field.follow() } }
-    // Also at once, so that the next key finds the field already right.
-    SideEffect { field.follow(); field.settled() }
+    val value = field.value
+    field.corrections
+    SideEffect {
+        if (field.value == value) field.shown()
+        // Also at once, so that the next key finds the field already right.
+        field.follow()
+        field.settled()
+    }
     var text by remember { mutableStateOf<TextLayoutResult?>(null) }
     val caret by remember(editing) { derivedStateOf { editing.geometry?.caret(editing.state.caret, editing.marginPage) } }
     val size = with(density) { ((caret?.let { it.bottom - it.top } ?: 14f) * editing.view.scale).coerceIn(8f, 200f).toSp() }
-    BasicTextField(field.value, field::changed,
+    BasicTextField(value, field::changed,
         Modifier.layout { measurable, _ ->
             val placed = measurable.measure(Constraints.fixedWidth(FIELD_WIDTH))
             layout(0, 0) {

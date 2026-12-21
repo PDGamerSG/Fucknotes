@@ -40,6 +40,9 @@ internal class Shaper(val resolver: FontFamily.Resolver, private val fonts: Docu
     private data class WordsKey(val text: String, val format: CharFormat, val size: Float)
     private data class EquationKey(val latex: String, val size: Float, val color: Int)
 
+    /** Measures the least there is, for what the first text of a program sets up. */
+    fun warmUp() { TextParagraph(text = " ", style = TextStyle(), constraints = Constraints(), density = shapingDensity, fontFamilyResolver = resolver) }
+
     fun family(name: String): FontFamily = families.getOrPut(name) { fonts.family(name) }
 
     fun metrics(font: String): FontMetrics = knownMetrics(font) ?: measured.getOrPut(font) {
