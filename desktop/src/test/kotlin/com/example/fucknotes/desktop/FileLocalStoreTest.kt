@@ -1,5 +1,7 @@
 package com.example.fucknotes.desktop
 
+import com.example.fucknotes.sync.StateHash
+import com.example.fucknotes.sync.Ancestor
 import com.example.fucknotes.sync.Base
 import com.example.fucknotes.sync.FolderDoc
 import com.example.fucknotes.sync.Kind
@@ -31,7 +33,7 @@ class FileLocalStoreTest {
         val note = NoteDoc("../note", title = "A note", media = listOf(ref), folderUid = folder.uid,
             updatedAt = 42, locked = true)
         val folderBase = Base("folder-r1", emptyList(), folder.hash())
-        val noteBase = Base("note-r2", listOf("note-r1"), note.hash())
+        val noteBase = Base("note-r2", listOf(Ancestor("note-r1", StateHash("", ""))), note.hash())
         assertTrue(store.apply(folder, folderBase, null))
         assertTrue(store.apply(note, noteBase, null))
         assertTrue(store.changes().toList().isEmpty())
@@ -41,7 +43,7 @@ class FileLocalStoreTest {
         val item = reopened.items().first { it.kind == Kind.NOTE }
         assertEquals(noteBase, item.base)
         assertEquals(item.stamp, item.syncedStamp)
-        val newBase = Base("note-r3", listOf("note-r2"), note.hash())
+        val newBase = Base("note-r3", listOf(Ancestor("note-r2", StateHash("", ""))), note.hash())
         reopened.markSynced(Kind.NOTE, note.uid, checkNotNull(item.stamp), newBase)
         val newItem = FileLocalStore(root).items().first { it.kind == Kind.NOTE }
         assertEquals(newBase, newItem.base)

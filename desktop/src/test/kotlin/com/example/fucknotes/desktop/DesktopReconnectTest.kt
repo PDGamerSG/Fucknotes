@@ -1,5 +1,7 @@
 package com.example.fucknotes.desktop
 
+import com.example.fucknotes.sync.StateHash
+import com.example.fucknotes.sync.Ancestor
 import com.example.fucknotes.sync.Base
 import com.example.fucknotes.sync.NoteDoc
 import com.example.fucknotes.sync.RemoteStore
@@ -78,7 +80,7 @@ class DesktopReconnectTest {
             val session = checkNotNull(sessions.restore())
             val tokens = checkNotNull(session.tokens)
             val note = NoteDoc("saved", title = "Available offline", body = "Keep this note")
-            val base = Base("remote-revision", listOf("parent-revision"), note.hash())
+            val base = Base("remote-revision", listOf(Ancestor("parent-revision", StateHash("", ""))), note.hash())
             assertTrue(session.store.apply(note, base, null))
             val bookkeeping = session.store.items()
 
