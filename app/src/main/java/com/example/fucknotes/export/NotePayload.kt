@@ -13,7 +13,7 @@ import kotlinx.serialization.json.Json
  */
 @Serializable
 data class NotePayload(
-    val format: Int = FORMAT_VERSION,
+    val format: Int = 1,
     val app: String = APP,
     /** Random id of the install that wrote the file, paired with [sourceNoteId]. */
     val installId: String,
@@ -23,6 +23,8 @@ data class NotePayload(
     val body: String = "",
     val checklistJson: String = "",
     val drawingJson: String = "",
+    /** A document's own JSON. Its pictures are parts too, byte for byte: it names them by their hash. */
+    val documentJson: String = "",
     val paperStyle: String,
     val colorArgb: Int = 0,
     val lineColorArgb: Int = 0,
@@ -53,7 +55,8 @@ data class NotePayload(
     fun encode(): String = json.encodeToString(this)
 
     companion object {
-        const val FORMAT_VERSION = 1
+        /** 2 added documents; every other note still says 1, so older builds can read it. */
+        const val FORMAT_VERSION = 2
         const val APP = "fucknotes"
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 

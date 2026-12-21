@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 
 /** The app's rows are authoritative locally; only this adapter needs to know about remote ids. */
@@ -78,7 +77,7 @@ class RoomLocalStore internal constructor(
             Kind.NOTE -> {
                 val note = notes.getNote(id) ?: return@writeTransaction null
                 val media = attachments.forNote(id).mapNotNull { attachment ->
-                    val blob = hashFile(attachment.path) ?: return@mapNotNull null
+                    val blob = db.mediaHash(attachment.path) ?: return@mapNotNull null
                     attachment.toMedia(blob.sha256)
                 }
                 LocalDoc(note.toDoc(uid, folderUid(note.folderId), tags.namesForNote(id), media),
@@ -102,7 +101,7 @@ class RoomLocalStore internal constructor(
             val next = doc.toEntity(old?.id ?: 0, folderId(doc.folderUid))
             val id = if (old == null) notes.insert(next) else old.id.also { notes.update(next) }
             val replacement = doc.media.map { ref ->
-                val file = findBlob(ref.sha256) ?: error("Missing media ${ref.sha256}")
+                val file = db.mediaFile(ref.sha256) ?: error("Missing media ${ref.sha256}")
                 ref.toAttachment(id, file.path)
             }
             val oldPaths = attachments.forNote(id).map { it.path }
@@ -225,11 +224,11 @@ class RoomLocalStore internal constructor(
         db.invalidationTracker.createFlow("notes", "folders", "attachments", "note_tags", emitInitialState = false)
             .map { }
 
-    override suspend fun blob(ref: MediaRef): File? = db.writeTransaction { findBlob(ref.sha256) }
+    override suspend fun blob(ref: MediaRef): File? = db.writeTransaction { db.mediaFile(ref.sha256) }
 
     override suspend fun addBlob(ref: MediaRef, file: File) = withContext(Dispatchers.IO) {
         db.writeTransaction {
-            if (findBlob(ref.sha256) != null) {
+            if (db.mediaFile(ref.sha256) != null) {
                 file.delete()
                 return@writeTransaction
             }
@@ -239,23 +238,6 @@ class RoomLocalStore internal constructor(
             check(file.renameTo(target)) { "Cannot move downloaded media" }
             sync.putBlob(SyncBlobEntity(target.path, ref.sha256, target.length()))
         }
-    }
-
-    private suspend fun findBlob(sha256: String): File? {
-        sync.blobs(sha256).firstOrNull { File(it.path).isFile }?.let { return File(it.path) }
-        // Existing media on an upgraded device is indexed lazily, only when it is needed.
-        for (path in attachments.unhashedPaths()) {
-            if (hashFile(path)?.sha256 == sha256) return File(path)
-        }
-        return null
-    }
-
-    private suspend fun hashFile(path: String): SyncBlobEntity? {
-        sync.blob(path)?.let { return it }
-        val file = File(path).takeIf { it.isFile } ?: return null
-        return withContext(Dispatchers.IO) {
-            SyncBlobEntity(path, fileHash(file), file.length())
-        }.also { sync.putBlob(it) }
     }
 
     private suspend fun newIdentity(kind: Kind, id: Long): SyncItemEntity =
@@ -294,7 +276,7 @@ private fun FolderEntity.stamp() = "$updatedAt:$createdAt:$parentId:$colorArgb:$
 private fun NoteEntity.toDoc(uid: String, folderUid: String?, tags: List<String>, media: List<MediaRef>) =
     NoteDoc(uid, title, type.name, body, checklistJson, drawingJson, paperStyle.name, colorArgb,
         lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, appearance.name,
-        media, folderUid = folderUid, pinned = pinned, archived = archived, locked = locked, deletedAt = deletedAt,
+        media, documentJson, folderUid = folderUid, pinned = pinned, archived = archived, locked = locked, deletedAt = deletedAt,
         reminderAt = reminderAt, position = position, tags = tags, createdAt = createdAt, updatedAt = updatedAt)
 
 private fun NoteDoc.toEntity(id: Long, folderId: Long?) = NoteEntity(
@@ -304,7 +286,7 @@ private fun NoteDoc.toEntity(id: Long, folderId: Long?) = NoteEntity(
     lineSpacingDp = lineSpacingDp, pageFormat = pageFormat, pageCount = pageCount.coerceIn(1, MAX_NOTEBOOK_PAGES),
     pagesExplicitlyCreated = pagesExplicitlyCreated, pinned = pinned, archived = archived, locked = locked,
     deletedAt = deletedAt, reminderAt = reminderAt, createdAt = createdAt, updatedAt = updatedAt,
-    position = position, appearance = PageAppearance.fromStored(appearance),
+    position = position, appearance = PageAppearance.fromStored(appearance), documentJson = documentJson,
 )
 
 private fun AttachmentEntity.toMedia(hash: String) = MediaRef(
@@ -319,19 +301,6 @@ private fun MediaRef.toAttachment(id: Long, path: String) = AttachmentEntity(
 
 private inline fun <reified T : Enum<T>> enumOr(name: String, fallback: T): T =
     enumValues<T>().firstOrNull { it.name == name } ?: fallback
-
-private fun fileHash(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().buffered().use { input ->
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
 
 /** Recheck references under the writer lock, after the transaction removing them has committed. */
 internal suspend fun AppDatabase.pruneMedia(paths: Collection<String>) {

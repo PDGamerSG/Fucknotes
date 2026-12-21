@@ -6,6 +6,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 /** The uid survives both a local row going missing and the account signing out. */
 @Entity(tableName = "sync_items", primaryKeys = ["kind", "localId"], indices = [Index("uid", unique = true)])
@@ -37,6 +38,9 @@ interface SyncDao {
 
     @Query("SELECT id, updatedAt, position, folderId, pinned, archived, locked, deletedAt, reminderAt FROM notes WHERE id = :id")
     suspend fun note(id: Long): SyncNoteStamp?
+
+    @Query("SELECT id, updatedAt, position, folderId, pinned, archived, locked, deletedAt, reminderAt FROM notes WHERE id = :id")
+    fun observeNote(id: Long): Flow<SyncNoteStamp?>
 
     @Query("SELECT * FROM sync_items")
     suspend fun items(): List<SyncItemEntity>

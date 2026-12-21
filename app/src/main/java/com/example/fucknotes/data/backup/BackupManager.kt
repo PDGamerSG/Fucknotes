@@ -41,7 +41,7 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
 
     @Serializable
     data class Payload(
-        val version: Int = FORMAT_VERSION,
+        val version: Int = 1,
         val exportedAt: Long = System.currentTimeMillis(),
         val notes: List<NoteDto> = emptyList(),
         val folders: List<FolderDto> = emptyList(),
@@ -69,6 +69,8 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         /** Light, dark or the app's own; empty in a backup from before it was carried. */
         val appearance: String = "",
         val syncUid: String? = null,
+        /** A document's own JSON; its words are in [body]. */
+        val documentJson: String = "",
     )
 
     @Serializable
@@ -97,6 +99,8 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         val attachments = db.attachmentDao().allAttachments()
         val identities = db.syncDao().items().associateBy { it.kind to it.localId }
         val payload = Payload(
+            // A build from before documents would restore one as its bare words, so it has to refuse.
+            version = if (notes.any { it.type == NoteType.DOCUMENT }) FORMAT_VERSION else 1,
             notes = notes.map { it.toDto(identities[Kind.NOTE.key to it.id]?.uid) },
             folders = db.folderDao().allFolders().map {
                 FolderDto(it.id, it.name, it.parentId, it.colorArgb, it.createdAt, it.updatedAt,
@@ -254,7 +258,7 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         id, title, body, type.name, checklistJson, drawingJson, folderId, colorArgb,
         paperStyle.name, pinned, archived, locked, deletedAt, reminderAt, createdAt, updatedAt,
         lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, position,
-        appearance.name, syncUid,
+        appearance.name, syncUid, documentJson,
     )
 
     private fun NoteDto.toEntity() = NoteEntity(
@@ -281,10 +285,12 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         pagesExplicitlyCreated = pagesExplicitlyCreated,
         position = if (position == 0L) createdAt else position,
         appearance = com.example.fucknotes.data.model.PageAppearance.fromStored(appearance),
+        documentJson = documentJson,
     )
 
     companion object {
-        const val FORMAT_VERSION = 1
+        /** 2 added documents. A backup without one still says 1, so older builds can read it. */
+        const val FORMAT_VERSION = 2
         private const val ENTRY_DATA = "data.json"
         private const val DIR_MEDIA = "media/"
         const val MIME = "application/zip"

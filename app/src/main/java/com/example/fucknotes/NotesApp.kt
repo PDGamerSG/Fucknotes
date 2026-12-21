@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import com.example.fucknotes.data.backup.BackupManager
 import com.example.fucknotes.data.db.AppDatabase
+import com.example.fucknotes.data.document.DocumentRepository
 import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.drive.DriveAuth
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 object ServiceLocator {
 
     @Volatile private var repo: NotesRepository? = null
+    @Volatile private var documents: DocumentRepository? = null
     @Volatile private var settings: SettingsRepository? = null
     @Volatile private var backup: BackupManager? = null
     @Volatile private var drive: DriveSync? = null
@@ -51,6 +53,10 @@ object ServiceLocator {
         repo ?: NotesRepository(AppDatabase.get(context)) { gone ->
             com.example.fucknotes.ui.editor.ink.PageInkStore.forget(context.applicationContext, gone)
         }.also { repo = it }
+    }
+
+    fun documents(context: Context): DocumentRepository = documents ?: synchronized(this) {
+        documents ?: DocumentRepository(AppDatabase.get(context)).also { documents = it }
     }
 
     fun settings(context: Context): SettingsRepository = settings ?: synchronized(this) {

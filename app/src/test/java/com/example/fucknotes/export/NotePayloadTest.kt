@@ -18,6 +18,13 @@ class NotePayloadTest {
         assertEquals(payload, NotePayload.decode(payload.encode()))
     }
 
+    @Test fun onlyADocumentNeedsAReaderThatKnowsDocuments() {
+        val document = payload.copy(format = NotePayload.FORMAT_VERSION, type = "DOCUMENT", documentJson = """{"version":1}""")
+        assertEquals(document, NotePayload.decode(document.encode()))
+        assertEquals(1, payload.format)
+        assertEquals(2, document.format)
+    }
+
     @Test fun refusesWhatIsNotANote() {
         assertNull(NotePayload.decode("{}"))
         assertNull(NotePayload.decode("not json"))

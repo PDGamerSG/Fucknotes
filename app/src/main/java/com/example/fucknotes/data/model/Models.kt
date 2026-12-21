@@ -17,6 +17,9 @@ enum class NoteType {
 
     /** Notebook mode: the same ink, laid out as screen-shaped pages stacked down a column. */
     NOTEBOOK,
+
+    /** A Word-style document: `RichDocument` JSON of its own, with its words also in the body. */
+    DOCUMENT,
     ;
 
     /** True for the two ink modes, which share the writing surface and differ only in layout. */
