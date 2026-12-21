@@ -54,6 +54,8 @@ internal sealed interface DeskDialog {
 internal interface OpenEditor {
     /** Null: back to the actual size. */
     fun zoom(by: Float?)
+    /** The page each heading of a document is on, by its block; empty for other notes. */
+    val headingPages: Map<String, Int>
     /** Puts pictures dropped on the window into the note; false when it has no place for them. */
     fun take(pictures: List<java.nio.file.Path>): Boolean
 }

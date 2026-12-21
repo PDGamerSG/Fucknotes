@@ -9,10 +9,12 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
+import org.jetbrains.skia.Paint
 import java.util.LinkedHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -163,7 +165,14 @@ internal class InkPage(
     }
 
     fun DrawScope.paintAnnotation(view: Rect, dark: Boolean) {
-        for (stroke in strokes.visible(view)) drawPath(stroke.path, Color(if (dark) stroke.night else stroke.day))
+        val canvas = drawContext.canvas.nativeCanvas
+        Paint().use { paint ->
+            paint.isAntiAlias = true
+            for (stroke in strokes.visible(view)) {
+                paint.color = if (dark) stroke.night else stroke.day
+                canvas.drawPath(stroke.path, paint)
+            }
+        }
     }
 
     private fun DrawScope.drawContent(view: Rect, dark: Boolean, bitmaps: Map<String, ImageBitmap>) {
@@ -182,11 +191,13 @@ internal class InkPage(
     }
 }
 
-internal fun DrawScope.rules(doc: NoteDoc, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) {
-    val style = doc.paperStyle
+internal fun DrawScope.rules(doc: NoteDoc, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) =
+    rules(doc.paperStyle, doc.lineSpacingDp, visible, origin, width, zoom, color)
+
+internal fun DrawScope.rules(style: String, spacing: Int, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) {
     if (style !in listOf("LINED", "GRID", "DOTTED")) return
     val dot = style == "DOTTED"
-    var pitch = doc.lineSpacingDp.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(2f) ?: 24f
+    var pitch = spacing.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(2f) ?: 24f
     if (dot) {
         pitch *= 1.77f
         if (width > pitch) pitch = width / round(width / pitch)

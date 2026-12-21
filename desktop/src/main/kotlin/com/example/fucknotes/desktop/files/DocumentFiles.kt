@@ -50,8 +50,8 @@ private fun text(path: Path): String {
     return read.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
 }
 
-internal fun writeDocument(document: RichDocument, title: String, author: String, format: DocumentFormat, path: Path, media: (String) -> ByteArray?) = when (format) {
-    DocumentFormat.DOCX -> beside(path) { file -> Files.newOutputStream(file).buffered().use { Docx.write(document, title, author, { media(it)?.let(::forWord) }, it) } }
+internal fun writeDocument(document: RichDocument, title: String, author: String, format: DocumentFormat, path: Path, pages: Map<String, Int> = emptyMap(), media: (String) -> ByteArray?) = when (format) {
+    DocumentFormat.DOCX -> beside(path) { file -> Files.newOutputStream(file).buffered().use { Docx.write(document, title, author, { sha -> media(sha)?.let(::forWord) }, it, pages) } }
     DocumentFormat.HTML -> beside(path) { Files.writeString(it, HtmlDocument.write(document, media)) }
     DocumentFormat.MARKDOWN -> {
         val folder = path.resolveSibling("${path.nameWithoutExtension} pictures")

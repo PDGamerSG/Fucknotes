@@ -139,10 +139,10 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
         runEngine()
         library?.let { opened ->
             scope.launch {
-                // Housekeeping can wait until the first notes are read.
+                // Housekeeping waits until the first notes are read.
                 delay(20_000)
                 if (library !== opened) return@launch
-                runCatching { opened.covers.tidy(opened.desk.index.notes); opened.session.store.clearUnusedMedia() }
+                runCatching { opened.covers.tidy(opened.desk.index.notes) }
             }
         }
         waiting.takeIf { it.isNotEmpty() && library != null }?.let { waiting = emptyList(); open(it) }
@@ -263,6 +263,8 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
                 withTimeoutOrNull(LAST_SYNC_MS) { open.session.store.pending.first { it == 0 } }
             }
             engineJob?.cancelAndJoin()
+            // With no editor left there is no undo that could ask for a removed picture again.
+            runCatching { open.session.store.clearUnusedMedia() }
             runCatching { open.session.library.shutDown() }
             true
         }
@@ -312,7 +314,7 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
         override fun importFiles() { desk.act { this@AppState.open(open.bench.files.choose()) } }
         override fun export(uid: String, format: ExportFormat) {
             desk.work("Exporting…") { progress ->
-                val path = open.bench.files.export(uid, format, progress) ?: return@work
+                val path = open.bench.files.export(uid, format, desk.editor?.takeIf { desk.current?.uid == uid }?.headingPages.orEmpty(), progress) ?: return@work
                 desk.say("Exported ${path.fileName}", if (platform == "macos") "Show in Finder" else "Show in folder") { reveal(path) }
             }
         }

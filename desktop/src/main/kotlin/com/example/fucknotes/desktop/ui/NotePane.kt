@@ -147,6 +147,7 @@ private fun Editor(bench: Workbench, session: NoteSession, tab: Tab, head: NoteH
         LaunchedEffect(document, magnification) { magnification.collect { by -> document?.let { it.setZoom(it.zoom * by) } ?: zoom.change(by) } }
         DisposableEffect(document) {
             val editor = object : OpenEditor {
+                override val headingPages: Map<String, Int> get() = document?.outline.orEmpty().associate { it.blockId to it.page }
                 override fun take(pictures: List<Path>): Boolean {
                     val document = document
                     when {

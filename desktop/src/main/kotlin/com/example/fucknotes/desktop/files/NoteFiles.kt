@@ -147,31 +147,31 @@ internal class NoteFiles(private val library: Library, private val dialogs: File
     // ---- out -------------------------------------------------------------------------------------
 
     /** Asks where to, writes, and names the file. Null when the user thought better of it. */
-    suspend fun export(uid: String, format: ExportFormat, progress: (String) -> Unit): Path? {
+    suspend fun export(uid: String, format: ExportFormat, headingPages: Map<String, Int> = emptyMap(), progress: (String) -> Unit): Path? {
         val note = library.read(uid) ?: return null
         val path = dialogs.save("Export", note.firstTitle, format.extension) ?: return null
         progress("Exporting ${path.fileName}")
-        write(note, format, path)
+        write(note, format, path, headingPages)
         return path
     }
 
-    suspend fun write(note: NoteDoc, format: ExportFormat, path: Path) = withContext(Dispatchers.Default) {
+    suspend fun write(note: NoteDoc, format: ExportFormat, path: Path, headingPages: Map<String, Int> = emptyMap()) = withContext(Dispatchers.Default) {
         when (format) {
             ExportFormat.PDF -> pdf(note).use { writer -> beside(path) { writer.document.save(it.toFile()) } }
             ExportFormat.PNG -> pictures(note, path)
             ExportFormat.TEXT -> beside(path) { file ->
                 Files.writeString(file, if (note.type == "CHECKLIST") rowsOf(note.checklistJson).joinToString("\n") { "[${if (it.checked) "x" else " "}] ${it.text}" } else note.words())
             }
-            ExportFormat.DOCX -> document(note, DocumentFormat.DOCX, path)
+            ExportFormat.DOCX -> document(note, DocumentFormat.DOCX, path, headingPages)
             ExportFormat.HTML -> document(note, DocumentFormat.HTML, path)
             ExportFormat.MARKDOWN -> document(note, DocumentFormat.MARKDOWN, path)
         }
     }
 
-    private suspend fun document(note: NoteDoc, format: DocumentFormat, path: Path) {
+    private suspend fun document(note: NoteDoc, format: DocumentFormat, path: Path, headingPages: Map<String, Int> = emptyMap()) {
         val document = documentOf(note)
         val media = note.media.associate { it.sha256 to library.store.blob(it) }
-        withContext(Dispatchers.IO) { writeDocument(document, note.firstTitle, author, format, path) { sha -> media[sha]?.readBytes() } }
+        withContext(Dispatchers.IO) { writeDocument(document, note.firstTitle, author, format, path, headingPages) { sha -> media[sha]?.readBytes() } }
     }
 
     private suspend fun documentOf(note: NoteDoc): RichDocument = if (note.type == "DOCUMENT") DocumentCodec.decode(note.documentJson) else withContext(Dispatchers.IO) {
