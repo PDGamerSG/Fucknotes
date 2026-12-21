@@ -438,9 +438,21 @@ class NotesRepository(
         unused.forEach { path -> runCatching { File(path).delete() } }
     }
 
-    suspend fun updateAttachment(attachment: AttachmentEntity) {
-        attachments.update(attachment)
+    /** Stores a picture as it now is; one that was removed comes back under its own id. */
+    suspend fun putAttachment(attachment: AttachmentEntity) {
+        attachments.upsertAll(listOf(attachment))
         touch(attachment.noteId)
+    }
+
+    /** Takes a picture off its note but keeps the file, which an undo may still ask for. */
+    suspend fun detachAttachment(attachment: AttachmentEntity) {
+        attachments.delete(attachment.id)
+        touch(attachment.noteId)
+    }
+
+    /** Deletes the files no note shows any more. */
+    suspend fun deleteUnusedFiles(paths: Collection<String>) {
+        paths.filterNot { attachments.referencesPath(it) }.forEach { path -> runCatching { File(path).delete() } }
     }
 
     suspend fun deleteAttachment(attachment: AttachmentEntity) {

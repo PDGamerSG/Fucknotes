@@ -33,6 +33,7 @@ import com.example.fucknotes.ui.editor.ink.InkIcons
 import com.example.fucknotes.ui.editor.ink.ToolbarLayout
 import androidx.compose.runtime.Composable
 import com.example.fucknotes.ui.editor.ink.LassoState
+import com.example.fucknotes.ui.editor.ink.PictureEditState
 import com.example.fucknotes.ui.editor.ink.Lasso
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Palette
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.ink.strokes.Stroke
 import com.example.fucknotes.data.db.AttachmentEntity
@@ -154,6 +156,8 @@ internal fun InkEditor(
     frozen: Boolean = false,
     shownStrokes: () -> List<InkStroke> = strokes,
     load: () -> com.example.fucknotes.ui.editor.ink.InkLoad = { com.example.fucknotes.ui.editor.ink.InkLoad.Done },
+    pictures: PictureEditState = remember { PictureEditState() },
+    pictureActions: PictureActions = PictureActions.None,
 ) {
     val brand = MaterialTheme.brand
     val notebook = state.type == NoteType.NOTEBOOK
@@ -162,6 +166,7 @@ internal fun InkEditor(
     val vertical = state.toolbarPosition != ToolbarPosition.TOP
     val lasso = remember { LassoState() }
     LaunchedEffect(frozen) { if (frozen) camera.stopFling() }
+    PictureSelection(pictures, pictureActions, lasso, attachments, state, enabled = !reading && !focusMode && !frozen)
     var controlsAwake by remember { mutableStateOf(true) }
     var controlsWakeToken by remember { mutableStateOf(0) }
 
@@ -185,7 +190,7 @@ internal fun InkEditor(
             controlsAwake = false
         }
     }
-    val controlsVisible = !state.autoHideControls || controlsAwake || lasso.active
+    val controlsVisible = !state.autoHideControls || controlsAwake || lasso.active || pictures.active
     val controlsAlpha by animateFloatAsState(
         targetValue = controlAlpha(controlsVisible),
         animationSpec = tween(220),
@@ -197,6 +202,7 @@ internal fun InkEditor(
         val barsStacked = !vertical && maxWidth - 16.dp < STACKED_BARS_BELOW
         InkSurface(
             lasso = lasso,
+            pictures = pictures,
             onMoveStrokes = onMoveStrokes,
             strokes = strokes,
             shownStrokes = shownStrokes,
@@ -372,6 +378,17 @@ internal fun InkEditor(
             )
         }
 
+        // Below the bars when they lie along the top, so the little bars never land on them.
+        val barsEnd = when {
+            chrome == EditorChrome.READING -> 8.dp
+            vertical && chrome != EditorChrome.FULL -> 8.dp
+            barsStacked && chrome == EditorChrome.FULL -> (ToolbarLayout.BAR_DP * 2 + 22f).dp
+            else -> (ToolbarLayout.BAR_DP + 16f).dp
+        }
+        if (pictures.active && !pictures.dragging && !reading) {
+            PictureActionBar(pictures, pictureActions, camera, state.page, notebook, pageCount, topEdge = barsEnd)
+        }
+
         // The circled part's own little bar: delete it, copy it, or let it go.
         if (lasso.active && chrome != EditorChrome.READING) {
             LassoActions(
@@ -382,6 +399,7 @@ internal fun InkEditor(
                 onDuplicate = { lasso.selection = onDuplicateStrokes(lasso.selection, 24f, 24f) },
                 onColor = { onLassoColor(lasso.selection) },
                 onDismiss = lasso::clear,
+                topEdge = barsEnd,
             )
         }
 
@@ -501,14 +519,33 @@ internal fun LassoActions(
     onDuplicate: () -> Unit,
     onColor: () -> Unit,
     onDismiss: () -> Unit,
+    topEdge: Dp = 8.dp,
 ) {
     val bounds = Lasso.selectionBounds(strokes(), lasso.selection)?.translate(lasso.drag) ?: return
+    BesideSelection(bounds, camera, topEdge) {
+        ToolButton(icon = InkIcons.Copy, label = "Duplicate the circled strokes", onClick = onDuplicate)
+        ToolButton(icon = InkIcons.Trash, label = "Delete the circled strokes", onClick = onDelete)
+        ToolButton(icon = Icons.Outlined.Palette, label = "Change colour of the circled strokes", onClick = onColor)
+        ToolButton(icon = InkIcons.Close, label = "Deselect", onClick = onDismiss)
+    }
+}
+
+/** A little bar that keeps next to [bounds], in world units: above it when there is room, else below. */
+@Composable
+internal fun BesideSelection(
+    bounds: androidx.compose.ui.geometry.Rect,
+    camera: InkCamera,
+    topEdge: Dp = 8.dp,
+    gapDp: Dp = 12.dp,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val maxW = with(density) { maxWidth.toPx() }
         val maxH = with(density) { maxHeight.toPx() }
-        val gap = with(density) { 12.dp.toPx() }
+        val gap = with(density) { gapDp.toPx() }
+        val ceiling = with(density) { topEdge.toPx() }
         val edge = with(density) { 8.dp.toPx() }
         val centreX = (bounds.left + bounds.right) / 2 * camera.scale + camera.panX
         val topY = bounds.top * camera.scale + camera.panY
@@ -516,19 +553,14 @@ internal fun LassoActions(
         val x = (centreX - panelSize.width / 2).coerceIn(edge, (maxW - panelSize.width - edge).coerceAtLeast(edge))
         // Above the box when there is room, below it otherwise, never off the page.
         val above = topY - gap - panelSize.height
-        val y = (if (above >= edge) above else bottomY + gap).coerceIn(edge, (maxH - panelSize.height - edge).coerceAtLeast(edge))
+        val y = (if (above >= ceiling) above else bottomY + gap).coerceIn(ceiling, (maxH - panelSize.height - edge).coerceAtLeast(ceiling))
         FloatingPanel(
             Modifier
                 .offset { IntOffset(x.toInt(), y.toInt()) }
                 .onSizeChanged { panelSize = it },
             elevation = 8.dp,
         ) {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ToolButton(icon = InkIcons.Copy, label = "Duplicate the circled strokes", onClick = onDuplicate)
-                ToolButton(icon = InkIcons.Trash, label = "Delete the circled strokes", onClick = onDelete)
-                ToolButton(icon = Icons.Outlined.Palette, label = "Change colour of the circled strokes", onClick = onColor)
-                ToolButton(icon = InkIcons.Close, label = "Deselect", onClick = onDismiss)
-            }
+            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
         }
     }
 }

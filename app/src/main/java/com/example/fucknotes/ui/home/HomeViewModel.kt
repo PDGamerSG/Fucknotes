@@ -1,5 +1,8 @@
 package com.example.fucknotes.ui.home
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.fucknotes.ui.editor.NewPicture
 import android.app.Application
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.net.Uri
@@ -235,9 +238,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = "That image could not be imported"
             return@launch
         }
-        val id = repo.createNote(NoteType.TEXT, currentFolderId(), appearance = com.example.fucknotes.data.model.PageAppearance.LIGHT)
-        repo.addAttachment(
-            AttachmentEntity(noteId = id, path = file.absolutePath, type = AttachmentType.IMAGE)
+        // On a notebook page, not in a text note: there it can be sized, cropped and written on.
+        val id = repo.createNote(NoteType.NOTEBOOK, currentFolderId(), appearance = com.example.fucknotes.data.model.PageAppearance.LIGHT)
+        val page = com.example.fucknotes.data.ink.PageSpec.decode(checkNotNull(repo.getNote(id)).pageFormat)
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds) }
+        NewPicture.id = repo.addAttachment(
+            com.example.fucknotes.media.pageImage(id, file, 0, page, bounds.outWidth, bounds.outHeight, margin = 48f)
         )
         onCreated(id)
     }

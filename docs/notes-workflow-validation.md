@@ -717,7 +717,7 @@ and `~/fucknotes-tablet-appdata-backup.tar` on the Mac.
 - Translucent highlighting on new and reopened strokes.
 - Typed-note annotations remain visible while typing, scroll with their content, and have the same pen/highlighter/eraser controls as notebooks.
 - PDF import from the picker, Open with, and Share; pages become image backgrounds with editable ink above them. PDF text and links are rasterized during import. Mixed PDF page sizes are fitted proportionally into the notebook's first-page size.
-- Page images retain their position in notes, thumbnails, backups and PDF exports; their page menu supports repositioning, resizing and removal.
+- Page images retain their position in notes, thumbnails, backups and PDF exports. An imported picture lands selected, with handles to resize or stretch it and a bar to fit it to the page, crop, rotate, duplicate or delete it. Holding a finger on a picture, or tapping it with the Select tool, selects it again; every change can be undone. Full-page backgrounds, such as PDF pages, are only selectable from "Images on this page". Cropping and rotating write a new file, and the old one is deleted when the note closes if nothing else shows it.
 - Camera photos use the same validated, orientation-corrected import as gallery images; their pending destination survives rotation while the system camera is open.
 - Combined PDFs, ZIPs of PDFs, and separate PDFs in a selected folder; nested exports preserve folder paths and disambiguate duplicate names.
 - Export filenames also avoid conflicts with child folders, so a folder named `Lecture.pdf` cannot overwrite or block the note `Lecture`.

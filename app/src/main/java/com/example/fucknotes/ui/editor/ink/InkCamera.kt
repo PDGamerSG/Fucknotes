@@ -336,6 +336,13 @@ class InkCamera(density: Float) {
         postTranslate(panX, panY)
     }
 
+    /** The middle of what is on screen, in world units; null before the page has been laid out. */
+    internal fun centre(): Offset? = view()?.center
+
+    /** What is on screen, in world units; null before the page has been laid out. */
+    internal fun view(): androidx.compose.ui.geometry.Rect? = if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) null
+        else visibleWorldBounds(viewportWidthPx, viewportHeightPx).let { androidx.compose.ui.geometry.Rect(it.left, it.top, it.right, it.bottom) }
+
     fun screenToWorld(point: Offset): Offset =
         Offset((point.x - panX) / scale, (point.y - panY) / scale)
 
