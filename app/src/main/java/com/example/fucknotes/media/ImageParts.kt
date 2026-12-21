@@ -8,16 +8,18 @@ import java.io.File
 /**
  * Page images as they travel inside an editable PDF.
  *
- * Imported PDF pages are kept as large PNGs for crisp display; sent along inside every export
- * they would double a document's size for nothing a reader can see. Each is re-encoded as a JPEG
- * with a bounded long edge; a picture that is already small travels as is.
+ * Imported PDF pages already fit the JPEG limit. Older PNG backgrounds and oversized
+ * photos are encoded at a bounded size for the editable payload.
  */
 object ImageParts {
     const val MAX_EDGE = 2048
     const val JPEG_QUALITY = 82
 
     /** The bytes to embed and the extension they should get back on restore. */
-    class Encoded(val bytes: ByteArray, val extension: String)
+    class Encoded(val extension: String, val load: () -> ByteArray) {
+        constructor(bytes: ByteArray, extension: String) : this(extension, { bytes })
+        val bytes: ByteArray get() = load()
+    }
 
     fun encode(file: File): Encoded? {
         if (!file.exists()) return null
@@ -26,7 +28,7 @@ object ImageParts {
         val longEdge = maxOf(bounds.outWidth, bounds.outHeight)
         if (longEdge <= 0) return null
         val isJpeg = bounds.outMimeType == "image/jpeg"
-        if (isJpeg && longEdge <= MAX_EDGE) return Encoded(file.readBytes(), "jpg")
+        if (isJpeg && longEdge <= MAX_EDGE) return Encoded("jpg") { file.readBytes() }
 
         var sample = 1
         while (longEdge / (sample * 2) >= MAX_EDGE) sample *= 2

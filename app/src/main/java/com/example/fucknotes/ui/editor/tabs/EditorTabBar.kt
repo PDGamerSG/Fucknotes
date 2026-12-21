@@ -20,15 +20,13 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.editor.ink.InkIcons
+import com.example.fucknotes.ui.common.AppMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,7 +52,7 @@ import com.example.fucknotes.ui.theme.brand
  *
  * A notebook app is used with two or three notes at once — a lecture, the notes being copied from,
  * the scratch page — and going back to the shelf between them costs the place on the page. The bar
- * shows every note that has been opened and not closed, the way a browser does: the shelf is one
+ * shows every note that has been opened and not closed, the way a browser does: a new notebook is one
  * tap away on the plus, and a tab stays until its cross is tapped.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -66,6 +64,7 @@ fun EditorTabBar(
     onClose: (Long) -> Unit,
     onOpenAnother: () -> Unit,
     modifier: Modifier = Modifier,
+    onHideControls: (() -> Unit)? = null,
 ) {
     var overflow by remember { mutableStateOf(false) }
     val brand = MaterialTheme.brand
@@ -98,8 +97,9 @@ fun EditorTabBar(
                 Spacer(Modifier.width(2.dp))
                 Box(Modifier.height(42.dp), contentAlignment = Alignment.Center) {
                     ToolButton(
-                        icon = Icons.Outlined.Add,
-                        label = "Open another note",
+                        icon = InkIcons.Plus,
+                        label = "New notebook",
+                        onLongClick = onHideControls,
                         onClick = onOpenAnother,
                         size = 34.dp,
                         iconSize = 19.dp,
@@ -109,20 +109,20 @@ fun EditorTabBar(
 
             if (tabs.size > 1) Box(Modifier.height(42.dp), contentAlignment = Alignment.Center) {
                 ToolButton(
-                    icon = Icons.Filled.ExpandMore,
+                    icon = InkIcons.Down,
                     label = "All open notes",
                     onClick = { overflow = true },
                     size = 34.dp,
                     iconSize = 19.dp,
                 )
-                DropdownMenu(overflow, onDismissRequest = { overflow = false }) {
+                AppMenu(overflow, onDismissRequest = { overflow = false }) {
                     tabs.forEach { tab ->
                         DropdownMenuItem(
                             text = { Text(tab.title.ifBlank { "Untitled" }) },
                             onClick = { overflow = false; onSelect(tab.noteId) },
                             trailingIcon = {
                                 Icon(
-                                    Icons.Filled.Close,
+                                    InkIcons.Close,
                                     contentDescription = "Close ${tab.title.ifBlank { "Untitled" }}",
                                     modifier = Modifier
                                         .size(16.dp)
@@ -186,7 +186,7 @@ private fun EditorTab(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.Close,
+                InkIcons.Close,
                 contentDescription = "Close $title",
                 modifier = Modifier.size(14.dp),
                 tint = scheme.onSurfaceVariant.copy(alpha = if (active) 0.9f else 0.55f),

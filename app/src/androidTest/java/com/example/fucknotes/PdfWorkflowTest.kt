@@ -42,7 +42,7 @@ class PdfWorkflowTest {
                     val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
                     try {
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        assertEquals(Color.BLACK, bitmap.getPixel(20, 20))
+                        assertEquals(Color.BLACK, bitmap.getPixel(5, 5)) // clear of the first dot
                     } finally { bitmap.recycle() }
                 }
             }
@@ -76,10 +76,10 @@ class PdfWorkflowTest {
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, android.graphics.Matrix().apply { setScale(zoom.toFloat(), zoom.toFloat()) },
                             PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        // The first dot sits one spacing in from the corner; walk the row through it.
-                        val row = 24 * zoom
+                        // The first dot sits half a step in from the corner; walk the row through it.
+                        val row = (595f / 14 / 2 * zoom).toInt()
                         val across = (12 * zoom until 36 * zoom).count { x -> Color.red(bitmap.getPixel(x, row)) < 235 }
-                        assertTrue("There must be a dot at 24,24 (found $across px)", across >= zoom / 2)
+                        assertTrue("There must be a dot at 21,21 (found $across px)", across >= zoom / 2)
                         assertTrue("A dot is at most 1.6 points across, was ${across.toFloat() / zoom}", across <= 1.6f * zoom)
                     } finally { bitmap.recycle() }
                 }

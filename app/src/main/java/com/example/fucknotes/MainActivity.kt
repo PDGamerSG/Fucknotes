@@ -1,8 +1,12 @@
 package com.example.fucknotes
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -20,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
@@ -27,8 +32,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.data.model.PenButton
+import com.example.fucknotes.input.PenButtonEvent
 import com.example.fucknotes.input.PenInputBus
 import com.example.fucknotes.input.PenMotionButtons
+import com.example.fucknotes.input.PenPresses
+import com.example.fucknotes.input.PenRelayEvents
 import com.example.fucknotes.ui.nav.FucknotesNavGraph
 import com.example.fucknotes.ui.theme.FucknotesTheme
 import java.util.Locale
@@ -47,8 +55,30 @@ class MainActivity : FragmentActivity() {
 
     private val penMotionButtons = PenMotionButtons()
 
-    /** Turns the pen's key and motion packets, from every endpoint, into one press each. */
-    private val penPresses = com.example.fucknotes.input.PenPresses()
+    private val penPresses = PenPresses()
+
+    private val penRelayEvents = PenRelayEvents(penPresses)
+
+    private val penRelay = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != PEN_RELAY_ACTION || !hasWindowFocus()) return
+            val button = when (intent.getStringExtra("button")) {
+                "primary" -> PenButton.PRIMARY
+                "secondary" -> PenButton.SECONDARY
+                else -> return
+            }
+            val down = when (intent.getStringExtra("edge")) {
+                "down" -> true
+                "up" -> false
+                else -> return
+            }
+            PenInputBus.recordRelayEvent(button, down)
+            val now = SystemClock.uptimeMillis()
+            val event = if (down) penRelayEvents.down(button, RELAY_DEVICE, now)
+            else penRelayEvents.up(button, RELAY_DEVICE, now)
+            event?.let(PenInputBus::emit)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -116,7 +146,11 @@ class MainActivity : FragmentActivity() {
                             )
                         } else if (importProgress != null) {
                             com.example.fucknotes.ui.components.ProgressDialog(
-                                title = if (importProgress.contains("PDF")) "Importing PDF" else "Importing presentation",
+                                title = when {
+                                    "PDF" in importProgress -> "Importing PDF"
+                                    "presentation" in importProgress || "slide" in importProgress -> "Importing presentation"
+                                    else -> "Importing document"
+                                },
                                 message = importProgress,
                             )
                         }
@@ -134,8 +168,17 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        ContextCompat.registerReceiver(
+            this, penRelay, IntentFilter(PEN_RELAY_ACTION),
+            android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED,
+        )
         // Drive catches up when the app comes back, if an account is connected and it is time.
         ServiceLocator.drive(this).syncIfDue()
+    }
+
+    override fun onStop() {
+        unregisterReceiver(penRelay)
+        super.onStop()
     }
 
     /** Xiaomi Pen buttons arrive as Android stylus key events on some firmware versions. */
@@ -159,13 +202,13 @@ class MainActivity : FragmentActivity() {
             val now = event.eventTime
             // Down and up can come from different endpoints, a repeat can follow a hold, and
             // some firmware sends only an up: PenPresses sorts those into single presses.
-            val press = when (event.action) {
+            val transition = when (event.action) {
                 KeyEvent.ACTION_DOWN -> penPresses.keyDown(button, identity, now, repeat = event.repeatCount > 0)
                 KeyEvent.ACTION_MULTIPLE -> penPresses.keyMultiple(button, now)
-                KeyEvent.ACTION_UP -> penPresses.keyUp(button, identity, now)
-                else -> false
+                KeyEvent.ACTION_UP -> penPresses.keyUp(button, identity, now, cancelled = event.isCanceled)
+                else -> null
             }
-            if (press) PenInputBus.emit(button)
+            transition?.let(PenInputBus::emit)
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -194,27 +237,33 @@ class MainActivity : FragmentActivity() {
 
         val deviceId = event.deviceId
         val state = event.buttonState
-        val newlyPressed = penMotionButtons.update(
+        val action = event.actionMasked
+        val actionButton = penMotionMask(event.actionButton)
+        val transitions = penMotionButtons.update(
             deviceId = deviceId,
-            buttons = state,
-            actionButton = event.actionButton,
-            released = event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE,
-            cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL,
+            buttons = penMotionMask(state),
+            pressButton = if (action == MotionEvent.ACTION_BUTTON_PRESS) actionButton else 0,
+            releaseButton = if (action == MotionEvent.ACTION_BUTTON_RELEASE) actionButton else 0,
+            cancelled = action == MotionEvent.ACTION_CANCEL,
+            // The tip leaving the glass or hover range can omit the still-held side switch.
+            preserveUnreported = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_HOVER_EXIT,
         )
-        // ACTION_UP means the tip left the glass; a side switch can still be held during hover.
-        // A motion press that follows the key packet of the same press is the same press.
-        if (newlyPressed != 0) motionButtonFromState(newlyPressed)?.let { button ->
-            if (penPresses.motionPress(button, deviceId.toLong() shl 32, event.eventTime)) PenInputBus.emit(button)
-        }
-        if (event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) {
-            motionButtonFromState(event.actionButton)?.let(penPresses::motionRelease)
+        if (transitions != null) {
+            val identity = deviceId.toLong() shl 32
+            for (button in PenButton.entries) {
+                if (transitions.released and button.motionMask != 0) {
+                    penPresses.motionRelease(button, identity, event.eventTime)?.let(PenInputBus::emit)
+                }
+                if (transitions.pressed and button.motionMask != 0) {
+                    penPresses.motionPress(button, identity, event.eventTime)?.let(PenInputBus::emit)
+                }
+            }
         }
 
         // Button press/release packets have no useful pointer data and must not reach the ink
         // surface. ACTION_MOVE/ACTION_DOWN still pass through so the pen can continue writing.
-        return event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS ||
-            event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE ||
-            (isPenMouseSource && event.actionMasked == MotionEvent.ACTION_DOWN && state != 0)
+        return action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE ||
+            (isPenMouseSource && action == MotionEvent.ACTION_DOWN && state != 0)
     }
 
     // Only pen-sourced navigation keys reach this mapping; gestures use Compose BackHandler.
@@ -309,25 +358,28 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onPause() {
-        // A key-up packet can be lost when a permission dialog or another app takes focus. Reset
-        // these edge detectors so the next press after returning to Fucknotes is never ignored.
-        penPresses.clear()
-        penMotionButtons.clear()
+        resetPenInput()
         super.onPause()
     }
 
-    private fun motionButtonFromState(state: Int): PenButton? = when {
-        state and MotionEvent.BUTTON_STYLUS_PRIMARY != 0 -> PenButton.PRIMARY
-        state and MotionEvent.BUTTON_STYLUS_SECONDARY != 0 -> PenButton.SECONDARY
-        // MotionEvent exposes two stylus masks on current SDKs. A few Xiaomi firmware builds use
-        // the next bit for a third button, so keep the mapping available.
-        state and STYLUS_TERTIARY_BUTTON_MASK != 0 -> PenButton.TERTIARY
-        state and MotionEvent.BUTTON_PRIMARY != 0 -> PenButton.PRIMARY
-        state and MotionEvent.BUTTON_SECONDARY != 0 -> PenButton.SECONDARY
-        state and MotionEvent.BUTTON_TERTIARY != 0 -> PenButton.TERTIARY
-        state and MotionEvent.BUTTON_BACK != 0 -> PenButton.SECONDARY
-        state and MotionEvent.BUTTON_FORWARD != 0 -> PenButton.TERTIARY
-        else -> null
+    private fun resetPenInput() {
+        // Permission dialogs and app switches can take focus while a button is held.
+        penPresses.reset(SystemClock.uptimeMillis())
+        penMotionButtons.clear()
+        PenInputBus.emit(PenButtonEvent.Reset)
+    }
+
+    private val PenButton.motionMask: Int get() = 1 shl ordinal
+
+    private fun penMotionMask(state: Int): Int {
+        val primary = MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_PRIMARY
+        val secondary = MotionEvent.BUTTON_STYLUS_SECONDARY or MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_BACK
+        val tertiary = STYLUS_TERTIARY_BUTTON_MASK or MotionEvent.BUTTON_TERTIARY or MotionEvent.BUTTON_FORWARD
+        var mask = 0
+        if (state and primary != 0) mask = mask or PenButton.PRIMARY.motionMask
+        if (state and secondary != 0) mask = mask or PenButton.SECONDARY.motionMask
+        if (state and tertiary != 0) mask = mask or PenButton.TERTIARY.motionMask
+        return mask
     }
 
     /**
@@ -338,6 +390,7 @@ class MainActivity : FragmentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) goFullscreen()
+        else resetPenInput()
     }
 
     /**
@@ -360,6 +413,8 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_OPEN_NOTE_ID = "open_note_id"
+        private const val PEN_RELAY_ACTION = "com.example.fucknotes.FOCUS_PEN_BUTTON"
+        private const val RELAY_DEVICE = Long.MIN_VALUE
         private const val STYLUS_TERTIARY_BUTTON_MASK = 128
         private const val XIAOMI_PRIMARY_SCAN_CODE = 78
         // Android commonly exposes Linux KEY_PAGEUP as 104; some builds expose the raw HID

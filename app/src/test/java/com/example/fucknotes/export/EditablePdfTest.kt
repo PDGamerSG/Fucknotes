@@ -4,6 +4,8 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.util.UUID
 
 /**
  * The attachment update must leave the original bytes alone, point every new cross-reference
@@ -107,5 +109,64 @@ class EditablePdfTest {
         val result = EditablePdf.embed(original, listOf(EditablePdf.Part("note.json", repetitive)))
         assertTrue("deflated part makes a small file", result.size < original.size + 2_000)
         assertArrayEquals(repetitive, EditablePdf.read(result).single().bytes)
+    }
+
+    @Test fun markerProbeFindsEmbeddedPartsWithoutReadingTheWholePdfIntoMemory() {
+        val file = File.createTempFile("editable-pdf-${UUID.randomUUID()}", ".pdf")
+        try {
+            file.writeBytes(minimalPdf() + ByteArray(131_071) { (it * 17).toByte() } + "/FucknotesPart (note.json)".toByteArray())
+            assertTrue(EditablePdf.hasPartMarker(file))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun copyFindsEveryMarkerSplitAndPreservesTheRemainingBytes() {
+        val marker = "/FucknotesPart".toByteArray()
+        for (split in 0..marker.size) {
+            val bytes = ByteArray(65536 - split) + marker + ByteArray(90000) { it.toByte() }
+            val copy = java.io.ByteArrayOutputStream()
+            assertTrue(EditablePdf.copyAndProbe(bytes.inputStream(), copy))
+            assertArrayEquals(bytes, copy.toByteArray())
+        }
+        assertTrue(!EditablePdf.copyAndProbe("/FucknotesPar".byteInputStream(), null))
+    }
+
+    @Test fun incrementalFileWriterMatchesInMemoryOffsetsAndRejectsInvalidUpdates() {
+        val file = File.createTempFile("incremental", ".pdf")
+        try {
+            val original = minimalPdf()
+            file.writeBytes(original)
+            val parts = listOf(EditablePdf.Part("page.jpg", ByteArray(140000) { it.toByte() }),
+                EditablePdf.Part("note.json", ByteArray(5000)))
+            EditablePdf.embed(file, parts)
+            val expected = EditablePdf.embed(original, parts)
+            assertArrayEquals(expected, file.readBytes())
+            assertArrayEquals(parts.first().bytes, EditablePdf.read(file).single { it.name == "page.jpg" }.bytes)
+            try {
+                EditablePdf.embed(file, parts)
+                throw AssertionError("Expected existing name tree rejection")
+            } catch (expectedError: EditablePdf.UnsupportedPdfException) {
+                assertArrayEquals(expected, file.readBytes())
+            }
+        } finally { file.delete() }
+    }
+
+    @Test fun failedLazyAttachmentRollsBackEvenAfterBufferedDataWasWritten() {
+        val file = File.createTempFile("rollback", ".pdf")
+        try {
+            val original = minimalPdf()
+            file.writeBytes(original)
+            val parts = listOf(
+                EditablePdf.Part("a.jpg", ByteArray(131072)),
+                EditablePdf.Part("b.jpg") { throw java.io.IOException("missing image") },
+            )
+            try {
+                EditablePdf.embed(file, parts)
+                throw AssertionError("Expected missing image failure")
+            } catch (expected: java.io.IOException) {
+                assertArrayEquals(original, file.readBytes())
+            }
+        } finally { file.delete() }
     }
 }

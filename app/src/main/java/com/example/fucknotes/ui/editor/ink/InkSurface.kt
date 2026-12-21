@@ -19,6 +19,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.ink.brush.Brush
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,16 +54,16 @@ import com.example.fucknotes.data.ink.ShapeRecognizer
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.NotebookLayout
+import com.example.fucknotes.data.ink.dotStride
+import com.example.fucknotes.data.ink.paperPitch
+import com.example.fucknotes.data.ink.paperStart
 import com.example.fucknotes.data.ink.PageSpec
 import com.example.fucknotes.data.model.FingerInputMode
 import com.example.fucknotes.data.model.InkTool
 import com.example.fucknotes.data.model.PaperStyle
-import java.util.Collections
-import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import androidx.ink.geometry.Box as InkBox
 
 /**
  * The writing surface.
@@ -77,7 +80,7 @@ import androidx.ink.geometry.Box as InkBox
  * double tap swaps the eraser in and out.
  */
 @Composable
-fun InkSurface(
+internal fun InkSurface(
     /**
      * Read as a lambda, not a value.
      *
@@ -159,22 +162,36 @@ fun InkSurface(
     onShapeFinished: (Stroke, InkShape) -> Unit = { _, _ -> },
     /** Shapes come out hand-drawn ([SketchyShapes]) rather than with exact geometry. */
     sketchyShapes: Boolean = false,
+    /** Accept finger navigation and suppress all editing and pen-tip input. */
+    readOnly: Boolean = false,
+    /** Hardware shortcuts can change the tool before Compose has redrawn its selection. */
+    inputTool: (() -> InkTool)? = null,
+    eraserRadius: Float = 6f,
+    topInsetDp: Float = 0f,
+    /** What to draw while stored ink is on its way; tools always work on [strokes]. */
+    shownStrokes: () -> List<InkStroke> = strokes,
+    load: () -> InkLoad = { InkLoad.Done },
 ) {
     camera.density = LocalDensity.current.density
 
+    val strokeIndex = remember { StrokeIndex() }
     val renderer = remember { CanvasStrokeRenderer.create() }
     val createdPageCount = pageCount().coerceAtLeast(1)
+    val layers = if (notebook) rememberInkLayers(shownStrokes, load, camera, pageSpec, createdPageCount, darkReader) else null
 
     // The gesture loop reads these on every event; holding them in updated state keeps the pointer
     // coroutine alive when the user simply picks a different pen.
-    val currentTool by rememberUpdatedState(tool)
+    val displayedTool by rememberUpdatedState(tool)
+    val currentInputTool by rememberUpdatedState(inputTool)
     val currentStrokes by rememberUpdatedState(strokes)
     val currentEnabled by rememberUpdatedState(enabled)
+    val currentEraserRadius by rememberUpdatedState(eraserRadius)
     val currentWidth by rememberUpdatedState(widthDp)
     val currentColor by rememberUpdatedState(colorArgb)
     val currentDarkReader by rememberUpdatedState(darkReader)
-    val currentFingerInputMode by rememberUpdatedState(if (reading) FingerInputMode.HAND else fingerInputMode)
-    val currentReading by rememberUpdatedState(reading)
+    val currentFingerInputMode by rememberUpdatedState(if (reading || readOnly) FingerInputMode.HAND else fingerInputMode)
+    val currentReading by rememberUpdatedState(reading || readOnly)
+    val currentReadOnly by rememberUpdatedState(readOnly)
     val currentZoomLocked by rememberUpdatedState(zoomLocked)
     val currentPageCount by rememberUpdatedState(pageCount)
     val currentPageSpec by rememberUpdatedState(pageSpec)
@@ -188,16 +205,21 @@ fun InkSurface(
     val currentShape by rememberUpdatedState(shape)
     val currentSketchyShapes by rememberUpdatedState(sketchyShapes)
     val currentOnShapeFinished by rememberUpdatedState(onShapeFinished)
-    val drawingOverlay = remember { DrawingOverlayState() }
+    val drawingOverlay = remember(readOnly) { DrawingOverlayState() }
+    fun toolAtContact(): InkTool = when {
+        currentReadOnly -> InkTool.PAN
+        else -> currentInputTool?.invoke() ?: displayedTool
+    }
     // Leaving the Select tool drops the selection; a pen stroke on a circled word is just a stroke.
-    LaunchedEffect(tool) { if (tool != InkTool.LASSO) lasso?.clear() }
+    LaunchedEffect(tool, readOnly) { if (readOnly || tool != InkTool.LASSO) lasso?.clear() }
     val contentScrollOffset = contentScroll?.value
     val haptics = LocalHapticFeedback.current
+    val scrollScope = rememberCoroutineScope()
 
     val panContent: (Offset) -> Unit = remember(camera) {
         { delta ->
             val scroll = currentContentScroll
-            if (scroll == null) camera.panBy(delta)
+            if (scroll == null) camera.dragBy(delta)
             else {
                 scroll.dispatchRawDelta(-delta.y)
                 camera.followContentScroll(scroll.value)
@@ -225,7 +247,7 @@ fun InkSurface(
      */
     val nextBrush = remember {
         {
-            val brushTool = currentTool.takeIf { it.isBrush } ?: InkTool.PEN
+            val brushTool = toolAtContact().takeIf { it.isBrush } ?: InkTool.PEN
             val day = InkCodec.brushFor(
                 tool = brushTool,
                 colorArgb = currentColor,
@@ -240,13 +262,15 @@ fun InkSurface(
     // for the same reason as nextBrush: a fresh one would rebuild the wet-ink surface.
     val currentOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
     val finishInDaylight = remember {
-        { finished: List<Stroke> -> currentOnStrokesFinished(finished.map { it.daylight() }) }
+        { finished: List<Stroke> ->
+            if (!currentReadOnly) currentOnStrokesFinished(finished.map { it.daylight() })
+        }
     }
 
     // Compose's Matrix is a value class over a FloatArray, so it compares by reference: building a
     // fresh one each recomposition would look like a changed parameter to InProgressStrokes and
     // make it rebuild its low-latency surface. Keep one instance per actual camera position.
-    val screenToWorld = remember(camera.scale, camera.panX, camera.panY) { camera.screenToWorld() }
+
 
     // The paper tone the surface actually paints: black while dark mode is on. Notebook
     // sheets go through the same rule in drawNotebookPages; the canvas has no sheets, so its
@@ -257,7 +281,7 @@ fun InkSurface(
             // Notebook pages float on a desk; the endless canvas *is* the page. At night the desk
             // is as black as the sheets, and only their outline tells them apart.
             .background(if (!notebook) renderedPageColor else if (darkReader) NightPalette.paper else deskColor)
-            .then(if (enabled) Modifier.pointerInput(Unit) {
+            .then(if (enabled) Modifier.pointerInput(readOnly) {
                 awaitPointerEventScope {
                     var lastErasePoint: Offset? = null
                     var outsidePageGesture = false
@@ -297,11 +321,23 @@ fun InkSurface(
                     // palm, and they stay the palm until they lift — so a hand that keeps resting
                     // after the pen comes up cannot drift the page or leave a mark.
                     val palmIds = mutableSetOf<androidx.compose.ui.input.pointer.PointerId>()
+                    val velocity = VelocityTracker()
+                    var lastPanMs = 0L
                     var lastTapMs = 0L
                     var lastTapPointers = 0
 
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val frame = awaitPointerEvent(PointerEventPass.Initial)
+                        if (frame.changes.any { it.pressed && !it.previousPressed }) camera.stopFling()
+                        val event = if (readOnly) {
+                            // Ignore the pen even when it shares a packet with a finger drag.
+                            val touches = frame.changes.filter { change ->
+                                if (change.type == PointerType.Touch) true
+                                else { change.consume(); false }
+                            }
+                            if (touches.isEmpty()) continue
+                            PointerEvent(touches)
+                        } else frame
                         val nowMs = event.changes.firstOrNull()?.uptimeMillis ?: 0L
 
                         // While ink is off the layer is display-only: it must not steal scrolling
@@ -341,11 +377,11 @@ fun InkSurface(
                         event.changes.filter { !it.pressed }.forEach { palmIds -= it.id }
                         // A new stylus contact starts its own stroke even while the same palm rests.
                         if (down.any { it.type == PointerType.Stylus && !it.previousPressed }) {
-                            gestureTool = currentTool
+                            gestureTool = toolAtContact()
                             drawingCancelled = false
                         }
-                        if (down.isNotEmpty() && gestureTool == null) gestureTool = currentTool
-                        val activeTool = gestureTool ?: currentTool
+                        if (down.isNotEmpty() && gestureTool == null) gestureTool = toolAtContact()
+                        val activeTool = gestureTool ?: toolAtContact()
                         if (down.isEmpty()) { gestureTool = null; drawingCancelled = false }
                         if (currentNotebook && (activeTool.isBrush || activeTool == InkTool.SHAPE || activeTool == InkTool.LASER)) {
                             val writer = down.firstOrNull { it.type == PointerType.Stylus }
@@ -447,6 +483,7 @@ fun InkSurface(
                             if (!gestureActive) {
                                 currentOnUserInteraction()
                                 gestureActive = true
+                                velocity.resetTracking()
                                 gestureStartMs = nowMs
                                 gesturePointers = 0
                                 gestureTravel = 0f
@@ -455,6 +492,7 @@ fun InkSurface(
                             }
                             // Highest count wins: fingers rarely land or lift on the same frame,
                             // so a two-finger tap passes through one-pointer frames at both ends.
+                            if (down.size > gesturePointers) velocity.resetTracking()
                             gesturePointers = maxOf(gesturePointers, down.size)
                             gestureTravel += event.calculatePan().getDistance()
                             if (down.size >= 2) {
@@ -463,6 +501,19 @@ fun InkSurface(
                             if (down.any { it.type == PointerType.Stylus }) gestureHadStylus = true
                         } else if (gestureActive) {
                             gestureActive = false
+
+                            val scrolled = when (gesturePointers) {
+                                1 -> currentFingerInputMode != FingerInputMode.DRAW
+                                2 -> gestureSpread <= PINCH_SLOP
+                                else -> false
+                            }
+                            // Fingers that stopped before lifting meant to stop the page there.
+                            if (currentNotebook && !gestureHadStylus && scrolled &&
+                                nowMs - lastPanMs < 60L && gestureTravel > viewConfiguration.touchSlop
+                            ) {
+                                val speed = velocity.calculateVelocity()
+                                camera.fling(scrollScope, Offset(speed.x, speed.y))
+                            }
 
                             // Only gestures this layer already claims for itself can be taps: two
                             // fingers, which always move the page, or one finger while the page is
@@ -499,6 +550,10 @@ fun InkSurface(
                             drawingCancelled = activeTool == InkTool.SHAPE || activeTool == InkTool.LASER
                             drawingOverlay.shapePoints = emptyList()
                             drawingOverlay.finishLaser(android.os.SystemClock.uptimeMillis(), cancelled = true)
+                            if (fingers.size == gesturePointers) {
+                                velocity.addPosition(nowMs, event.calculateCentroid(useCurrent = true))
+                                if (event.calculatePan() != Offset.Zero) lastPanMs = nowMs
+                            }
                             if (currentContentScroll != null) panContent(event.calculatePan())
                             else camera.transformBy(
                                 factor = if (currentZoomLocked) 1f
@@ -521,6 +576,10 @@ fun InkSurface(
                             // initial pass on some Compose/Ink versions. Use the raw movement so
                             // a stylus-only page still responds to a finger drag instead of
                             // appearing frozen after the touch has been consumed downstream.
+                            if (gesturePointers == 1) {
+                                velocity.addPosition(nowMs, fingers.first().position)
+                                if (fingers.first().positionChangeIgnoreConsumed() != Offset.Zero) lastPanMs = nowMs
+                            }
                             panContent(fingers.first().positionChangeIgnoreConsumed())
                             event.changes
                                 .filter { it.type != PointerType.Stylus }
@@ -598,10 +657,10 @@ fun InkSurface(
                             activeTool == InkTool.ERASER && active != null -> {
                                 val world = camera.screenToWorld(active.position)
                                 val hits = eraseHits(
-                                    strokes = currentStrokes(),
+                                    index = strokeIndex, strokes = currentStrokes(),
                                     from = lastErasePoint,
                                     to = world,
-                                    radiusWorld = (currentWidth * 1.5f).coerceAtLeast(6f),
+                                    radiusWorld = currentEraserRadius,
                                 )
                                 if (hits.isNotEmpty()) currentOnErase(hits)
                                 lastErasePoint = world
@@ -624,10 +683,12 @@ fun InkSurface(
         // thing that disturbs InProgressStrokes.
         SideEffect {
             camera.configure(
+                topInsetPx = if (notebook) topInsetDp * camera.density else 0f,
                 columnWidthDp = if (notebook) pageWidthDp else 0f,
                 viewportWidthPx = constraints.maxWidth.toFloat(),
                 viewportHeightPx = constraints.maxHeight.toFloat(),
                 columnHeightDp = if (notebook) createdPageCount * NotebookLayout.strideOf(pageSpec) else 0f,
+                pageStrideDp = if (notebook) NotebookLayout.strideOf(pageSpec) else 0f,
             )
             contentScrollOffset?.let(camera::followContentScroll)
         }
@@ -666,6 +727,7 @@ fun InkSurface(
                 // itself has to carry the camera, or dry ink lands at raw world coordinates while
                 // wet ink stays under the pen.
                 if (notebook) {
+                    val dry = shownStrokes()
                     // Clipped page by page, so ink never appears to run off the sheet onto the desk.
                     forEachVisiblePage(camera, pageHeightDp, size.height) { top ->
                         if (top >= pageCount().coerceAtLeast(1) * NotebookLayout.strideOf(pageSpec)) return@forEachVisiblePage
@@ -678,20 +740,24 @@ fun InkSurface(
                             bottom * camera.scale + camera.panY,
                         )
                         native.concat(matrix)
-                        val pageBounds = WorldRect(0f, top, pageWidthDp, bottom)
+                        if ((lasso?.drag ?: Offset.Zero) == Offset.Zero && layers?.draw(native, dry, load(), top, camera, renderer, matrix) == true) {
+                            native.restore()
+                            return@forEachVisiblePage
+                        }
+                        val pageBounds = WorldRect(
+                            maxOf(0f, viewport.left), maxOf(top, viewport.top),
+                            minOf(pageWidthDp, viewport.right), minOf(bottom, viewport.bottom),
+                        )
                         val selected = lasso?.selection.orEmpty()
                         val drag = lasso?.drag ?: Offset.Zero
-                        currentStrokes().forEachIndexed { index, inkStroke ->
-                            val moving = drag != Offset.Zero && index in selected
-                            if (moving || isVisible(inkStroke.stroke, pageBounds)) {
-                                if (moving) { native.save(); native.translate(drag.x, drag.y) }
-                                renderer.draw(
-                                    native,
-                                    if (darkReader) inkStroke.forDarkReader() else inkStroke.stroke,
-                                    matrix,
-                                )
-                                if (moving) native.restore()
-                            }
+                        strokeIndex.forEachVisible(dry, pageBounds, selected, drag) { inkStroke, moving, _ ->
+                            if (moving) { native.save(); native.translate(drag.x, drag.y) }
+                            renderer.draw(
+                                native,
+                                if (darkReader) inkStroke.forDarkReader() else inkStroke.stroke,
+                                matrix,
+                            )
+                            if (moving) native.restore()
                         }
                         native.restore()
                     }
@@ -701,17 +767,14 @@ fun InkSurface(
                 native.concat(matrix)
                 val selected = lasso?.selection.orEmpty()
                 val drag = lasso?.drag ?: Offset.Zero
-                currentStrokes().forEachIndexed { index, inkStroke ->
-                    val moving = drag != Offset.Zero && index in selected
-                    if (moving || isVisible(inkStroke.stroke, viewport)) {
-                        if (moving) { native.save(); native.translate(drag.x, drag.y) }
-                        renderer.draw(
-                            native,
-                            if (darkReader) inkStroke.forDarkReader() else inkStroke.stroke,
-                            matrix,
-                        )
-                        if (moving) native.restore()
-                    }
+                strokeIndex.forEachVisible(currentStrokes(), viewport, selected, drag) { inkStroke, moving, _ ->
+                    if (moving) { native.save(); native.translate(drag.x, drag.y) }
+                    renderer.draw(
+                        native,
+                        if (darkReader) inkStroke.forDarkReader() else inkStroke.stroke,
+                        matrix,
+                    )
+                    if (moving) native.restore()
                 }
                 native.restore()
             }
@@ -727,11 +790,12 @@ fun InkSurface(
         // consume their touches in the Initial pass, so the wet layer never sees them; the brush
         // handed over while no pen is selected is only a placeholder, since every stroke asks
         // [nextBrush] for the pen in hand the moment it starts.
-        if (enabled) {
+        if (enabled && !readOnly) {
             val placeholder = remember { mutableStateOf<Brush?>(null) }
             if (brush != null) SideEffect { placeholder.value = brush }
             val wetBrush = brush ?: placeholder.value
                 ?: remember { InkCodec.brushFor(InkTool.PEN, colorArgb, widthDp, camera.scale) }
+            val screenToWorld = remember(camera.scale, camera.panX, camera.panY) { camera.screenToWorld() }
             InProgressStrokes(
                 defaultBrush = wetBrush,
                 nextBrush = nextBrush,
@@ -741,23 +805,13 @@ fun InkSurface(
         }
 
         // The Select tool's marks: the loop while it is drawn, the box around what it took.
-        if (lasso != null && tool == InkTool.LASSO) {
+        if (!readOnly && lasso != null && tool == InkTool.LASSO) {
             LassoOverlay(lasso = lasso, camera = camera, strokes = currentStrokes)
         }
 
         DrawingToolOverlay(drawingOverlay, camera)
 
     }
-}
-
-// ---- culling ---------------------------------------------------------------
-
-/** Bounding boxes are a native round trip, so keep them for as long as the stroke lives. */
-private val boundsCache: MutableMap<Stroke, InkBox?> = Collections.synchronizedMap(WeakHashMap())
-
-private fun isVisible(stroke: Stroke, viewport: WorldRect): Boolean {
-    val box = boundsCache.getOrPut(stroke) { stroke.shape.computeBoundingBox() } ?: return true
-    return viewport.overlaps(box.xMin, box.yMin, box.xMax, box.yMax)
 }
 
 // ---- eraser ----------------------------------------------------------------
@@ -770,6 +824,7 @@ private fun isVisible(stroke: Stroke, viewport: WorldRect): Boolean {
  * the behaviour the reference app uses, and far cheaper than splitting meshes mid-gesture.
  */
 private fun eraseHits(
+    index: StrokeIndex,
     strokes: List<InkStroke>,
     from: Offset?,
     to: Offset,
@@ -786,10 +841,8 @@ private fun eraseHits(
     val right = maxOf(start.x, to.x) + pad
     val bottom = maxOf(start.y, to.y) + pad
     val hits = mutableSetOf<Int>()
-    strokes.forEachIndexed { index, inkStroke ->
-        val box = boundsCache.getOrPut(inkStroke.stroke) { inkStroke.stroke.shape.computeBoundingBox() }
-        if (box != null && (box.xMax < left || box.xMin > right || box.yMax < top || box.yMin > bottom)) return@forEachIndexed
-        if (inkStroke.stroke.shape.computeCoverageIsGreaterThan(sweep, 0f)) hits += index
+    index.forEachVisible(strokes, WorldRect(left, top, right, bottom)) { inkStroke, _, i ->
+        if (inkStroke.stroke.shape.computeCoverageIsGreaterThan(sweep, 0f)) hits += i
     }
     return hits
 }
@@ -806,7 +859,8 @@ private fun DrawScope.drawPaper(
     ruleSpacingDp: Float,
     camera: InkCamera,
 ) {
-    val step = ruleSpacingDp * camera.scale
+    val pitch = paperPitch(style, ruleSpacingDp) * camera.scale
+    val step = dotStride(style, pitch)
     if (style == PaperStyle.PLAIN || step < 6f) return // Too dense to read once zoomed far out.
     drawPaperPattern(
         style = style,
@@ -842,7 +896,8 @@ private fun DrawScope.drawNotebookPages(
     edgeColor: Color,
 ) {
     val scale = camera.scale
-    val step = ruleSpacingDp * scale
+    val pitch = paperPitch(style, ruleSpacingDp, pageWidthDp) * scale
+    val step = dotStride(style, pitch)
     val widthPx = pageWidthDp * scale
     val heightPx = pageHeightDp * scale
 
@@ -857,8 +912,8 @@ private fun DrawScope.drawNotebookPages(
                 color = ruleColor,
                 step = step,
                 // Rules start below the top edge so the first line is not welded to it.
-                startX = left + step,
-                startY = top + step,
+                startX = left + paperStart(style, pitch),
+                startY = top + paperStart(style, pitch),
                 left = left,
                 top = top,
                 right = left + widthPx,

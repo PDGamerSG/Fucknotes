@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.Icon
@@ -25,7 +22,7 @@ import com.example.fucknotes.ui.common.FloatingPanel
 import com.example.fucknotes.ui.common.ToolButton
 
 /** Low-opacity idle state: the panel still owns its full hit target when it is out of the way. */
-const val FADED_CONTROL_ALPHA = 0.18f
+const val FADED_CONTROL_ALPHA = 0f
 
 fun controlAlpha(awake: Boolean): Float = if (awake) 1f else FADED_CONTROL_ALPHA
 
@@ -61,7 +58,7 @@ fun ZoomChip(
             )
             Spacer(Modifier.width(8.dp))
             Icon(
-                if (locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                if (locked) InkIcons.Lock else InkIcons.LockOpen,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = if (locked) scheme.primary else scheme.onSurfaceVariant,
@@ -91,7 +88,7 @@ fun PageIndicator(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ToolButton(
-                icon = Icons.Filled.ChevronLeft,
+                icon = InkIcons.Previous,
                 label = "Previous page",
                 enabled = current > 1,
                 onClick = onPrevious,
@@ -105,8 +102,9 @@ fun PageIndicator(
                     .semantics { contentDescription = "Page $current of $total" },
             )
             ToolButton(
-                icon = Icons.Filled.ChevronRight,
-                label = if (current >= total) "Add a page" else "Next page",
+                icon = InkIcons.Next,
+                label = "Next page",
+                enabled = current < total,
                 onClick = onNext,
             )
         }

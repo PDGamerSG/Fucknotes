@@ -7,6 +7,12 @@ import org.junit.Test
 
 /** The type a sender declares is believed when it is specific, and the file name decides otherwise. */
 class DocumentTypeTest {
+    @Test fun wordDocumentsByNameAndMime() {
+        assertEquals(Kind.DOCX, DocumentType.kindOf(DocumentType.MIME_DOCX, "document"))
+        assertEquals(Kind.DOCX, DocumentType.kindOf("application/octet-stream", "report.DOCX"))
+        assertNull(DocumentType.kindOf("application/msword", "binary.doc"))
+    }
+
     @Test fun specificTypesWin() {
         assertEquals(Kind.PDF, DocumentType.kindOf("application/pdf", "anything.bin"))
         assertEquals(Kind.PDF, DocumentType.kindOf("application/x-pdf", null))

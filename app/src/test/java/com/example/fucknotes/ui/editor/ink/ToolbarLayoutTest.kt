@@ -48,20 +48,26 @@ class ToolbarLayoutTest {
         assertEquals(ToolbarLayout.Fit(ToolbarLayout.SLOT_DP, 5), fit)
     }
 
-    @Test fun portraitKeepsTheEraserAndFoldsTheRestBehindOneButton() {
-        // Portrait on the tablet: 777 dp wide, 16 dp of margin, a 314 dp note bar and an 8 dp gap.
-        val fit = ToolbarLayout.fit(availableDp = 439f, toolCount = 5, penCount = 4, highlighterCount = 2, undo = false)
+    @Test fun portraitOnTheTabletHasRoomForEveryTool() {
+        // 777 dp wide, less 16 dp of margin, an 8 dp gap and the note bar: six buttons, three rules.
+        val noteBar = ToolbarLayout.PANEL_PADDING_DP + 6 * ToolbarLayout.SLOT_DP + 3 * ToolbarLayout.DIVIDER_DP
+        val fit = ToolbarLayout.fit(availableDp = 777f - 16f - 8f - noteBar, toolCount = 5, penCount = 4, highlighterCount = 2, undo = false)
+        assertEquals(ToolbarLayout.Fit(ToolbarLayout.SLOT_DP, 5), fit)
+    }
+
+    @Test fun aNarrowPaneKeepsTheFirstToolsAndFoldsTheRestBehindOneButton() {
+        val fit = ToolbarLayout.fit(availableDp = 400f, toolCount = 5, penCount = 4, highlighterCount = 2, undo = false)
         assertEquals(ToolbarLayout.TIGHT_SLOT_DP, fit.slotDp, 0f)
-        assertEquals("the eraser stays; the others go behind More tools", 1, fit.inlineTools)
+        assertEquals("the others go behind More tools", 2, fit.inlineTools)
         // And the whole bar, with its More tools button, is no wider than the room it has.
-        val buttons = 1 + 1 + 4 + 2 + 1 // eraser, more tools, pens, highlighters, lock
+        val buttons = 2 + 1 + 4 + 2 + 1 // tools, more tools, pens, highlighters, lock
         val width = ToolbarLayout.PANEL_PADDING_DP + buttons * fit.slotDp + 3 * ToolbarLayout.DIVIDER_DP
-        assertTrue("bar is $width dp wide", width <= 439f)
+        assertTrue("bar is $width dp wide", width <= 400f)
     }
 
     @Test fun puttingPensAwayMakesRoomForTools() {
-        val four = ToolbarLayout.fit(439f, toolCount = 5, penCount = 4, highlighterCount = 2, undo = false)
-        val two = ToolbarLayout.fit(439f, toolCount = 5, penCount = 2, highlighterCount = 1, undo = false)
+        val four = ToolbarLayout.fit(400f, toolCount = 5, penCount = 4, highlighterCount = 2, undo = false)
+        val two = ToolbarLayout.fit(400f, toolCount = 5, penCount = 2, highlighterCount = 1, undo = false)
         assertTrue(two.inlineTools > four.inlineTools)
     }
 

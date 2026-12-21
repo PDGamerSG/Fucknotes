@@ -2,6 +2,7 @@ package com.example.fucknotes.export
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 
@@ -23,31 +24,172 @@ import java.util.zip.Inflater
 object EditablePdf {
     const val PART_NOTE = "note.json"
     private const val MARKER = "/FucknotesPart"
+    private val MARKER_BYTES = MARKER.toByteArray(Charsets.ISO_8859_1)
 
-    class Part(val name: String, val bytes: ByteArray)
+    // File-backed JPEGs are loaded only when their stream is written, one page at a time.
+    class Part(val name: String, private val load: () -> ByteArray) {
+        constructor(name: String, bytes: ByteArray) : this(name, { bytes })
+        val bytes: ByteArray get() = load()
+    }
 
     class UnsupportedPdfException(message: String) : IllegalStateException(message)
 
     fun embed(file: File, parts: List<Part>) {
-        val out = embed(file.readBytes(), parts)
-        file.writeBytes(out)
+        val length = file.length()
+        val structure = Structure.of(file)
+        try {
+            java.io.FileOutputStream(file, true).buffered(65536).use { writeUpdate(structure, length, parts, it) }
+        } catch (error: Throwable) {
+            if (file.length() != length) java.io.RandomAccessFile(file, "rw").use { it.setLength(length) }
+            throw error
+        }
+    }
+
+    /** A JPEG to lie under a page; the place is in points from the page's top left. */
+    class Underlay(
+        val pixelWidth: Int, val pixelHeight: Int, val x: Float, val y: Float, val width: Float, val height: Float,
+        val pageHeight: Float, val load: () -> ByteArray,
+    )
+
+    /**
+     * Puts a JPEG under each of the given pages (counted from zero) as it is, byte for byte.
+     *
+     * Android can only draw a decoded picture into a PDF, and then compresses every pixel of it
+     * again, losslessly: slow, and several times the size. Here the page's own drawing is left
+     * alone and the picture is placed beneath it. The table at the end is written out whole, so
+     * [embed] can still add its parts afterwards. The file is untouched if it is not as expected.
+     */
+    fun underlay(file: File, pages: Map<Int, Underlay>) {
+        if (pages.isEmpty()) return
+        val length = file.length()
+        val structure = Structure.of(file)
+        val offsets = java.util.TreeMap(structure.offsets)
+        val dicts = java.io.RandomAccessFile(file, "r").use { input ->
+            fun dict(number: Int): String {
+                val at = offsets[number] ?: throw UnsupportedPdfException("Object $number is missing")
+                input.seek(at)
+                val bytes = ByteArray(minOf(length - at, 256 * 1024L).toInt()).also { input.readFully(it) }
+                val start = bytes.indexOf("<<".toByteArray(), 0)
+                val end = matchDict(bytes, start) ?: throw UnsupportedPdfException("Object $number is not a dictionary")
+                return String(bytes, start, end - start, Charsets.ISO_8859_1)
+            }
+            val leaves = ArrayList<Pair<Int, String>>()
+            fun walk(number: Int, depth: Int) {
+                if (depth > 32) throw UnsupportedPdfException("Page tree is too deep")
+                val node = dict(number)
+                val kids = Regex("""/Kids\s*\[(.*?)]""", RegexOption.DOT_MATCHES_ALL).find(node)
+                if (kids == null) leaves += number to node
+                else REFERENCE.findAll(kids.groupValues[1]).forEach { walk(it.groupValues[1].toInt(), depth + 1) }
+            }
+            val tree = Regex("""/Pages\s+(\d+)\s+0\s+R""").find(structure.catalogDict) ?: throw UnsupportedPdfException("No page tree")
+            walk(tree.groupValues[1].toInt(), 0)
+            leaves
+        }
+        require(pages.keys.all { it in dicts.indices }) { "No such page" }
+        var next = structure.size
+        // Every page is worked out before a byte is written.
+        val rewritten = pages.toSortedMap().map { (index, under) ->
+            val (number, page) = dicts[index]
+            val image = next++
+            val content = next++
+            val contents = Regex("""/Contents\s+(\d+\s+0\s+R|\[[^]]*])""").find(page) ?: throw UnsupportedPdfException("Page has no contents")
+            var text = page.replaceRange(contents.range, "/Contents [$content 0 R ${contents.groupValues[1].trim('[', ']')}]")
+            val resources = Regex("""/Resources\s*<<""").find(text) ?: throw UnsupportedPdfException("Page has no resources of its own")
+            val open = resources.range.last - 1
+            val bytes = text.toByteArray(Charsets.ISO_8859_1)
+            val close = matchDict(bytes, open) ?: throw UnsupportedPdfException("Bad resources")
+            val objects = Regex("""/XObject\s*<<""").find(text.substring(open, close))
+            text = if (objects != null) StringBuilder(text).insert(open + objects.range.last + 1, "/FnUnder $image 0 R ").toString()
+                else StringBuilder(text).insert(open + 2, "/XObject <</FnUnder $image 0 R>> ").toString()
+            Rewritten(number, text, image, content, under)
+        }
+        try {
+            java.io.FileOutputStream(file, true).buffered(65536).use { output ->
+                var position = length
+                fun write(bytes: ByteArray) { output.write(bytes); position += bytes.size }
+                fun ascii(text: String) = write(text.toByteArray(Charsets.ISO_8859_1))
+                ascii("\n")
+                rewritten.forEach { r ->
+                    val jpeg = r.under.load()
+                    offsets[r.image] = position
+                    ascii("${r.image} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${r.under.pixelWidth} /Height ${r.under.pixelHeight}" +
+                        " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.size} >>\nstream\n")
+                    write(jpeg)
+                    ascii("\nendstream\nendobj\n")
+                    val place = with(r.under) { String.format(java.util.Locale.ROOT, "q %.3f 0 0 %.3f %.3f %.3f cm /FnUnder Do Q\n", width, height, x, pageHeight - y - height) }
+                    offsets[r.content] = position
+                    ascii("${r.content} 0 obj\n<< /Length ${place.length} >>\nstream\n${place}endstream\nendobj\n")
+                    offsets[r.page] = position
+                    ascii("${r.page} 0 obj\n${r.dict}\nendobj\n")
+                }
+                val table = position
+                ascii("xref\n0 $next\n0000000000 65535 f \n")
+                for (number in 1 until next) {
+                    val at = offsets[number]
+                    ascii(if (at == null) "0000000000 65535 f \n" else String.format(java.util.Locale.ROOT, "%010d 00000 n \n", at))
+                }
+                val extras = buildString {
+                    structure.info?.let { append(" /Info ").append(it) }
+                    structure.id?.let { append(" /ID ").append(it) }
+                }
+                ascii("trailer\n<< /Size $next /Root ${structure.rootNumber} 0 R$extras >>\nstartxref\n$table\n%%EOF\n")
+            }
+        } catch (error: Throwable) {
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(length) }
+            throw error
+        }
+    }
+
+    private class Rewritten(val page: Int, val dict: String, val image: Int, val content: Int, val under: Underlay)
+    private val REFERENCE = Regex("""(\d+)\s+0\s+R""")
+
+    fun hasPartMarker(file: File): Boolean = file.isFile && FileInputStream(file).use { copyAndProbe(it, null) }
+
+    /** Retain just the possible marker prefix across short reads. A probe without a copy can stop early. */
+    internal fun copyAndProbe(input: java.io.InputStream, output: java.io.OutputStream?, checkActive: () -> Unit = {}): Boolean {
+        val overlap = MARKER_BYTES.size - 1
+        val buffer = ByteArray(65536 + overlap)
+        var kept = 0
+        var found = false
+        while (true) {
+            checkActive()
+            val count = input.read(buffer, kept, 65536)
+            if (count < 0) return found
+            output?.write(buffer, kept, count)
+            if (found) continue
+            val end = kept + count
+            found = buffer.indexOfBytes(MARKER_BYTES, end) >= 0
+            if (found && output == null) return true
+            kept = minOf(overlap, end)
+            buffer.copyInto(buffer, 0, end - kept, end)
+        }
     }
 
     fun embed(original: ByteArray, parts: List<Part>): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(original)
+        writeUpdate(Structure.of(original), original.size.toLong(), parts, out)
+        return out.toByteArray()
+    }
+
+    private fun writeUpdate(structure: Structure, originalSize: Long, parts: List<Part>, output: java.io.OutputStream) {
         require(parts.isNotEmpty()) { "Nothing to embed" }
         require(parts.map { it.name }.toSet().size == parts.size) { "Part names must be unique" }
         parts.forEach { require(it.name.all { c -> c.code in 33..126 && c != '(' && c != ')' && c != '\\' }) { "Part name must be plain ASCII: ${it.name}" } }
-        val structure = Structure.of(original)
 
         val catalogText = structure.catalogDict
         if (catalogText.contains("/Names")) throw UnsupportedPdfException("The PDF already carries a name tree")
 
         val sorted = parts.sortedBy { it.name }
         var next = structure.size
-        val update = ByteArrayOutputStream()
+        var position = originalSize
         val offsets = sortedMapOf<Int, Long>()
-        fun offsetNow() = original.size.toLong() + update.size()
-        fun writeAscii(text: String) = update.write(text.toByteArray(Charsets.ISO_8859_1))
+        fun offsetNow() = position
+        fun write(bytes: ByteArray) {
+            output.write(bytes)
+            position += bytes.size
+        }
+        fun writeAscii(text: String) = write(text.toByteArray(Charsets.ISO_8859_1))
 
         // Names and their filespec objects, numbered before anything is written so the catalog
         // can refer to them.
@@ -61,15 +203,16 @@ object EditablePdf {
         writeAscii("${structure.rootNumber} 0 obj\n$catalogBody /Names << /EmbeddedFiles << /Names [ $names ] >> >> >>\nendobj\n")
 
         sorted.forEachIndexed { i, part ->
-            val deflated = deflate(part.bytes)
-            val stored = if (deflated.size < part.bytes.size) deflated else part.bytes
+            val bytes = part.bytes
+            val deflated = if (part.name.endsWith(".jpg") || part.name.endsWith(".png")) null else deflate(bytes)
+            val stored = if (deflated != null && deflated.size < bytes.size) deflated else bytes
             val filter = if (stored === deflated) " /Filter /FlateDecode" else ""
             offsets[streamNumbers[i]] = offsetNow()
             writeAscii(
                 "${streamNumbers[i]} 0 obj\n<< /Type /EmbeddedFile /Subtype /application#2Foctet-stream" +
-                    " /Length ${stored.size}$filter /Params << /Size ${part.bytes.size} >> $MARKER (${part.name}) >>\nstream\n"
+                    " /Length ${stored.size}$filter /Params << /Size ${bytes.size} >> $MARKER (${part.name}) >>\nstream\n"
             )
-            update.write(stored)
+            write(stored)
             writeAscii("\nendstream\nendobj\n")
             offsets[specNumbers[i]] = offsetNow()
             writeAscii(
@@ -96,7 +239,6 @@ object EditablePdf {
         }
         writeAscii("trailer\n<< /Size $next /Root ${structure.rootNumber} 0 R /Prev ${structure.xrefOffset}$extras >>\nstartxref\n$xrefAt\n%%EOF\n")
 
-        return original + update.toByteArray()
     }
 
     fun read(file: File): List<Part> = read(file.readBytes())
@@ -132,7 +274,7 @@ object EditablePdf {
         var dataStart = streamAt + "stream".length
         if (bytes.getOrNull(dataStart) == '\r'.code.toByte()) dataStart++
         if (bytes.getOrNull(dataStart) == '\n'.code.toByte()) dataStart++
-        if (dataStart + length > bytes.size) return null
+        if (length > bytes.size - dataStart) return null
         val raw = bytes.copyOfRange(dataStart, dataStart + length)
         val data = if (dict.contains("/FlateDecode")) inflate(raw) else raw
         return Part(name, data)
@@ -147,16 +289,41 @@ object EditablePdf {
         val catalogDict: String,
         val info: String?,
         val id: String?,
+        val offsets: Map<Int, Long> = emptyMap(),
     ) {
         companion object {
+            // PdfDocument writes a classic table at the end. Seek straight to it and the
+            // catalog so a large raster document never needs to be copied into the Java heap.
+            fun of(file: File): Structure = java.io.RandomAccessFile(file, "r").use { input ->
+                val length = input.length()
+                fun window(offset: Long, limit: Int): ByteArray {
+                    if (offset !in 0..length) throw UnsupportedPdfException("Invalid PDF offset")
+                    input.seek(offset)
+                    return ByteArray(minOf(length - offset, limit.toLong()).toInt()).also { input.readFully(it) }
+                }
+                if (!window(0, 5).startsWith("%PDF-".toByteArray())) throw UnsupportedPdfException("Not a PDF")
+                val tail = window((length - 65536).coerceAtLeast(0), 65536)
+                val offset = xrefOffset(tail, length)
+                parse(window(offset, 8 * 1024 * 1024), offset, 0) { at -> window(at.toLong(), 65536) }
+            }
+
             fun of(bytes: ByteArray): Structure {
                 if (!bytes.startsWith("%PDF-".toByteArray())) throw UnsupportedPdfException("Not a PDF")
+                val offset = xrefOffset(bytes, bytes.size.toLong())
+                return parse(bytes, offset, offset.toInt(), null)
+            }
+
+            private fun xrefOffset(bytes: ByteArray, length: Long): Long {
                 val startxref = bytes.lastIndexOf("startxref".toByteArray(), bytes.size - 1)
                 if (startxref < 0) throw UnsupportedPdfException("No startxref")
                 val xrefOffset = readInt(bytes, startxref + "startxref".length)?.toLong()
                     ?: throw UnsupportedPdfException("Unreadable startxref")
-                if (xrefOffset <= 0 || xrefOffset >= bytes.size) throw UnsupportedPdfException("startxref out of range")
-                var p = skipSpace(bytes, xrefOffset.toInt())
+                if (xrefOffset <= 0 || xrefOffset >= length) throw UnsupportedPdfException("startxref out of range")
+                return xrefOffset
+            }
+
+            private fun parse(bytes: ByteArray, xrefOffset: Long, startAt: Int, loadCatalog: ((Int) -> ByteArray)?): Structure {
+                var p = skipSpace(bytes, startAt)
                 if (!bytes.startsWith("xref".toByteArray(), p)) throw UnsupportedPdfException("Cross-reference streams are not supported")
                 p += 4
                 // Walk the subsections to find where the catalog object lives.
@@ -171,6 +338,7 @@ object EditablePdf {
                     p = skipSpace(bytes, p)
                     repeat(count) { k ->
                         val offset = readInt(bytes, p)?.toLong() ?: throw UnsupportedPdfException("Bad xref entry")
+                        if (p > bytes.size - 20) throw UnsupportedPdfException("Incomplete xref table")
                         val type = bytes[p + 17].toInt().toChar()
                         if (type == 'n') objectOffsets[start + k] = offset
                         p += 20
@@ -188,18 +356,19 @@ object EditablePdf {
                 val id = Regex("""/ID\s*(\[.*?\])""", RegexOption.DOT_MATCHES_ALL).find(trailer)?.groupValues?.get(1)
 
                 val catalogAt = objectOffsets[root]?.toInt()
-                    ?: findObject(bytes, root)
+                    ?: (if (loadCatalog == null) findObject(bytes, root) else null)
                     ?: throw UnsupportedPdfException("Catalog object not found")
-                var c = skipSpace(bytes, catalogAt)
-                val objHeader = Regex("""^(\d+)\s+(\d+)\s+obj""").find(String(bytes, c, minOf(32, bytes.size - c), Charsets.ISO_8859_1))
+                val catalog = loadCatalog?.invoke(catalogAt) ?: bytes
+                var c = skipSpace(catalog, if (loadCatalog == null) catalogAt else 0)
+                val objHeader = Regex("""^(\d+)\s+(\d+)\s+obj""").find(String(catalog, c, minOf(32, catalog.size - c), Charsets.ISO_8859_1))
                     ?: throw UnsupportedPdfException("Catalog offset does not point at an object")
                 if (objHeader.groupValues[1].toInt() != root) throw UnsupportedPdfException("Catalog offset points at another object")
                 c += objHeader.value.length
-                val dictStart = bytes.indexOf("<<".toByteArray(), c)
-                val dictEnd = matchDict(bytes, dictStart) ?: throw UnsupportedPdfException("Bad catalog dictionary")
-                val dict = String(bytes, dictStart, dictEnd - dictStart, Charsets.ISO_8859_1)
+                val dictStart = catalog.indexOf("<<".toByteArray(), c)
+                val dictEnd = matchDict(catalog, dictStart) ?: throw UnsupportedPdfException("Bad catalog dictionary")
+                val dict = String(catalog, dictStart, dictEnd - dictStart, Charsets.ISO_8859_1)
                 if (!dict.contains("/Catalog")) throw UnsupportedPdfException("Root object is not a catalog")
-                return Structure(xrefOffset, size, root, dict, info, id)
+                return Structure(xrefOffset, size, root, dict, info, id, objectOffsets)
             }
 
             private fun findObject(bytes: ByteArray, number: Int): Int? {
@@ -270,6 +439,21 @@ object EditablePdf {
         return true
     }
 
+    private fun ByteArray.indexOfBytes(needle: ByteArray, end: Int): Int {
+        if (needle.isEmpty() || needle.size > end) return -1
+        for (start in 0..end - needle.size) {
+            var matches = true
+            for (offset in needle.indices) {
+                if (this[start + offset] != needle[offset]) {
+                    matches = false
+                    break
+                }
+            }
+            if (matches) return start
+        }
+        return -1
+    }
+
     private fun ByteArray.indexOf(needle: ByteArray, from: Int): Int {
         if (needle.isEmpty() || from < 0) return -1
         var i = from
@@ -292,25 +476,29 @@ object EditablePdf {
 
     private fun deflate(data: ByteArray): ByteArray {
         val deflater = Deflater(Deflater.BEST_SPEED)
-        deflater.setInput(data); deflater.finish()
-        val out = ByteArrayOutputStream(data.size / 2 + 64)
-        val buffer = ByteArray(64 * 1024)
-        while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
-        deflater.end()
-        return out.toByteArray()
+        try {
+            deflater.setInput(data)
+            deflater.finish()
+            val out = ByteArrayOutputStream(data.size / 2 + 64)
+            val buffer = ByteArray(64 * 1024)
+            while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+            return out.toByteArray()
+        } finally { deflater.end() }
     }
 
     private fun inflate(data: ByteArray): ByteArray {
         val inflater = Inflater()
-        inflater.setInput(data)
-        val out = ByteArrayOutputStream(data.size * 3 + 64)
-        val buffer = ByteArray(64 * 1024)
-        while (!inflater.finished()) {
-            val n = inflater.inflate(buffer)
-            if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-            out.write(buffer, 0, n)
-        }
-        inflater.end()
-        return out.toByteArray()
+        try {
+            inflater.setInput(data)
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buffer)
+                require(n > 0 || inflater.finished()) { "Incomplete PDF attachment" }
+                require(out.size() + n <= 64 * 1024 * 1024) { "PDF attachment too large" }
+                out.write(buffer, 0, n)
+            }
+            return out.toByteArray()
+        } finally { inflater.end() }
     }
 }

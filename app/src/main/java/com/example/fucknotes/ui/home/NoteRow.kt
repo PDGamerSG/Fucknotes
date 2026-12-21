@@ -84,7 +84,7 @@ fun NoteRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (preview.isNotBlank()) {
+            if (!note.locked && preview.isNotBlank()) {
                 Text(
                     preview,
                     style = MaterialTheme.typography.bodySmall,

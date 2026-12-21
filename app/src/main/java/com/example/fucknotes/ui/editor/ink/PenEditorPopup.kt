@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.common.AppMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +39,7 @@ fun PenEditorPopup(
     /** Swatches and the nib preview in night colours, as the page will show them. */
     darkReader: Boolean = false,
 ) {
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+    AppMenu(expanded = true, onDismissRequest = onDismiss, offset = com.example.fucknotes.ui.common.BelowBar) {
         Column(Modifier.padding(14.dp).width(250.dp)) {
             Text("Colour", style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(8.dp))

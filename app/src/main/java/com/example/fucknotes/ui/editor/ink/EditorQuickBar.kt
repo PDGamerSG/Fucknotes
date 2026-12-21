@@ -2,13 +2,8 @@ package com.example.fucknotes.ui.editor.ink
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,43 +30,44 @@ fun EditorQuickBar(
     onAddPage: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    onHideControls: (() -> Unit)? = null,
 ) {
     // The same 56 dp as the pen bar, so the two bars share a baseline across the top of the page.
     FloatingPanel(modifier) {
-        Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding((ToolbarLayout.PANEL_PADDING_DP / 2).dp), verticalAlignment = Alignment.CenterVertically) {
             ToolButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                icon = InkIcons.Back,
                 label = "Back to notes",
                 onClick = onBack,
-                size = 48.dp,
+                size = ToolbarLayout.SLOT_DP.dp,
             )
             if (notebook) {
-                ToolButton(icon = Icons.Outlined.GridView, label = "All pages", onClick = onPages, size = 48.dp)
+                ToolButton(icon = InkIcons.Pages, label = "All pages", onClick = onPages, size = ToolbarLayout.SLOT_DP.dp)
             }
 
             ToolDivider()
 
             ToolButton(
-                icon = Icons.AutoMirrored.Outlined.Undo,
+                icon = InkIcons.Undo,
                 label = "Undo",
                 enabled = canUndo,
                 onClick = onUndo,
-                size = 48.dp,
+                size = ToolbarLayout.SLOT_DP.dp,
             )
             ToolButton(
-                icon = Icons.AutoMirrored.Outlined.Redo,
+                icon = InkIcons.Redo,
                 label = "Redo",
                 enabled = canRedo,
                 onClick = onRedo,
-                size = 48.dp,
+                size = ToolbarLayout.SLOT_DP.dp,
             )
 
             ToolDivider()
 
             if (notebook) {
-                ToolButton(icon = Icons.Outlined.NoteAdd, label = "Add a new page", onClick = onAddPage, size = 48.dp)
+                ToolButton(icon = InkIcons.AddPage, label = "Add a new page", onClick = onAddPage, onLongClick = onHideControls, size = ToolbarLayout.SLOT_DP.dp)
             }
-            ToolButton(icon = Icons.Filled.MoreHoriz, label = "More", onClick = onMore, size = 48.dp)
+            ToolButton(icon = InkIcons.More, label = "More", onClick = onMore, size = ToolbarLayout.SLOT_DP.dp)
         }
     }
 }

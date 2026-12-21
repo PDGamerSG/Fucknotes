@@ -103,6 +103,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setConfirmDelete(v: Boolean) = viewModelScope.launch { settingsRepo.setConfirmDelete(v) }
     fun setAutoBackup(v: Boolean) = viewModelScope.launch { settingsRepo.setAutoBackup(v) }
     fun setPenPrimaryAction(v: PenButtonAction) = viewModelScope.launch { settingsRepo.setPenPrimaryAction(v) }
+    fun setAutoHideControls(v: Boolean) = viewModelScope.launch { settingsRepo.setAutoHideControls(v) }
+    fun setEraserRadius(v: Int) = viewModelScope.launch { settingsRepo.setEraserRadius(v) }
     fun setPenSecondaryAction(v: PenButtonAction) = viewModelScope.launch { settingsRepo.setPenSecondaryAction(v) }
     fun setPenTertiaryAction(v: PenButtonAction) = viewModelScope.launch { settingsRepo.setPenTertiaryAction(v) }
     fun setEditablePdfExports(v: Boolean) = viewModelScope.launch { settingsRepo.setEditablePdfExports(v) }
@@ -184,13 +186,14 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     var showFingerModes by remember { mutableStateOf(false) }
     var showPenControls by remember { mutableStateOf(false) }
 
+    val checkBackup = com.example.fucknotes.lock.rememberBackupAccess()
     val createBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupManager.MIME)
-    ) { uri -> uri?.let(viewModel::exportBackup) }
+    ) { uri -> if (uri != null) checkBackup("Export backup") { viewModel.exportBackup(uri) } }
 
     val openBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let(viewModel::importBackup) }
+    ) { uri -> if (uri != null) checkBackup("Restore backup") { viewModel.importBackup(uri) } }
 
     androidx.compose.runtime.LaunchedEffect(message) {
         message?.let {
@@ -275,6 +278,21 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     )
                     RowDivider()
                     SwitchRow(
+                        title = "Auto-hide bottom controls",
+                        subtitle = "Fade zoom and page buttons when idle. Touch the page to show them.",
+                        checked = settings.autoHideControls,
+                        onChange = viewModel::setAutoHideControls,
+                    )
+                    RowDivider()
+                    var radius by remember(settings.eraserRadius) { mutableStateOf(settings.eraserRadius.toFloat()) }
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                        Text("Eraser size · ${radius.toInt() * 2} pt", style = MaterialTheme.typography.bodyLarge)
+                        Slider(value = radius, valueRange = 2f..36f, steps = 33,
+                            onValueChange = { radius = it },
+                            onValueChangeFinished = { viewModel.setEraserRadius(radius.toInt()) })
+                    }
+                    RowDivider()
+                    SwitchRow(
                         title = "Keep screen on while editing",
                         subtitle = null,
                         checked = settings.keepScreenOn,
@@ -340,27 +358,39 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     val driveConsent = rememberLauncherForActivityResult(
                         ActivityResultContracts.StartIntentSenderForResult()
                     ) { result -> viewModel.driveConsentResult(result.data) }
+                    val running = driveStatus.phase == com.example.fucknotes.drive.DriveSync.Phase.RUNNING
+                    val failed = driveStatus.phase == com.example.fucknotes.drive.DriveSync.Phase.ERROR
+                    val connect: () -> Unit = {
+                        viewModel.driveLogin { intent ->
+                            driveConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(intent).build())
+                        }
+                    }
                     if (!settings.driveSignedIn) {
                         SettingRow(
                             title = "Log in with Drive",
-                            subtitle = "Keeps a Fucknotes folder in your Google Drive: one folder per collection, one PDF per note.",
-                            onClick = {
-                                viewModel.driveLogin { intent ->
-                                    driveConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(intent).build())
-                                }
-                            },
+                            subtitle = "Saves unlocked notes as editable PDFs. Existing copies stay accessible if you lock a note.",
+                            onClick = connect,
                         )
                     } else {
                         SettingRow(
                             title = settings.driveEmail,
                             subtitle = when {
-                                driveStatus.phase == com.example.fucknotes.drive.DriveSync.Phase.RUNNING -> driveStatus.message
+                                running || failed -> driveStatus.message
                                 settings.driveLastError.isNotBlank() -> "Last sync failed: ${settings.driveLastError}"
                                 settings.driveLastSyncAt > 0 -> "Synced ${com.example.fucknotes.ui.home.relative(settings.driveLastSyncAt)}"
                                 else -> "Connected; the first sync runs shortly"
                             },
+                            enabled = !running,
                             onClick = viewModel::driveSyncNow,
                         )
+                        if (!running && (failed || settings.driveLastError.isNotBlank())) {
+                            RowDivider()
+                            SettingRow(
+                                title = "Reconnect Drive",
+                                subtitle = "Renew permission for the connected Google account",
+                                onClick = connect,
+                            )
+                        }
                         RowDivider()
                         SwitchRow(
                             title = "Auto sync",
@@ -376,7 +406,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                             onClick = viewModel::driveRestore,
                         )
                         RowDivider()
-                        SettingRow(title = "Log out of Drive", subtitle = "Your files stay in your Drive", onClick = viewModel::driveLogout)
+                        SettingRow(title = "Log out of Drive", subtitle = "Your files stay in your Drive", enabled = !running, onClick = viewModel::driveLogout)
                     }
                     RowDivider()
                     SwitchRow(
@@ -390,6 +420,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 SettingsGroup("Opening documents") {
                     DocumentHandlerRow("PDF files", CreateAction.MIME_PDF)
                     RowDivider()
+                    DocumentHandlerRow("Word documents (.docx)", CreateAction.MIME_DOCX)
+                    RowDivider()
                     DocumentHandlerRow("PowerPoint files", CreateAction.MIME_PPTX)
                     RowDivider()
                     DocumentHandlerRow("Older PowerPoint files (.ppt)", CreateAction.MIME_PPT)
@@ -398,12 +430,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 SettingsGroup("About") {
                     SettingRow(
                         title = "Fucknotes",
-                        subtitle = "Version ${versionName(context)} · local-only notes, no account required",
+                        subtitle = "Version ${versionName(context)} · notes stay on this device",
                         onClick = {},
                     )
                     Text(
                         "Notes, folders, tags, ink and backups all live on this device. " +
-                            "Nothing is uploaded anywhere.",
+                            "Nothing is uploaded unless you log in with Drive.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 16.dp),
@@ -532,7 +564,7 @@ private fun PenButtonControlsSheet(
             PenButtonCard("2", "Secondary button", settings.penSecondaryAction) { editing = PenButton.SECONDARY }
             PenButtonCard("3", "Tertiary button", settings.penTertiaryAction) { editing = PenButton.TERTIARY }
             Text(
-                "If your pen has one button, use Primary. Some Xiaomi firmware reports the same control as a stylus button event or a key event; both are supported.",
+                "Choose Hold to erase to use the eraser while the button is down. Release to return to your previous tool.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

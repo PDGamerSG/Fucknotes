@@ -208,7 +208,7 @@ class FingerInputTest {
                     paperStyle = PaperStyle.DOTTED, pageSpec = PageSpec.Default,
                     ruleColor = Color.Gray, ruleSpacingDp = 24f, deskColor = Color.Gray,
                     onStrokesFinished = { finished -> strokes = strokes + finished.map { InkStroke(it, InkTool.PEN) } },
-                    onErase = {}, onToggleEraser = { swaps++ }, reading = true,
+                    onErase = {}, onToggleEraser = { swaps++ }, reading = true, readOnly = true,
                     modifier = Modifier.fillMaxSize().testTag("reading-page"),
                 )
             }

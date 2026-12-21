@@ -2,19 +2,32 @@ package com.example.fucknotes.input
 
 /** Tracks physical switches independently of pen-tip contact and repeated hover packets. */
 internal class PenMotionButtons {
+    data class Transitions(val pressed: Int, val released: Int)
+
     private val heldByDevice = mutableMapOf<Int, Int>()
 
-    fun update(deviceId: Int, buttons: Int, actionButton: Int, released: Boolean, cancelled: Boolean): Int {
-        if (cancelled) {
-            heldByDevice.remove(deviceId)
-            return 0
-        }
+    fun update(
+        deviceId: Int,
+        buttons: Int,
+        pressButton: Int = 0,
+        releaseButton: Int = 0,
+        cancelled: Boolean = false,
+        preserveUnreported: Boolean = false,
+    ): Transitions? {
         val previous = heldByDevice[deviceId] ?: 0
-        // Some firmware reports a press only in actionButton, with a delayed buttonState.
-        // A release packet may still carry the old state; never interpret it as a press.
-        val current = if (released) buttons and actionButton.inv() else buttons or actionButton
+        val current = when {
+            cancelled -> 0
+            // Explicit transitions take priority over delayed buttonState.
+            releaseButton != 0 -> (previous or buttons) and releaseButton.inv()
+            pressButton != 0 -> previous or buttons or pressButton
+            preserveUnreported -> previous or buttons
+            else -> buttons
+        }
         if (current == 0) heldByDevice.remove(deviceId) else heldByDevice[deviceId] = current
-        return if (released) 0 else current and previous.inv()
+        val pressed = current and previous.inv()
+        // Also forward an explicit release whose press was seen only by the key stream.
+        val released = (previous and current.inv()) or releaseButton
+        return if (pressed == 0 && released == 0) null else Transitions(pressed, released)
     }
 
     fun clear() = heldByDevice.clear()

@@ -23,7 +23,7 @@ fun PaperBackground(
     Box(
         modifier = modifier.drawBehind {
             if (style == PaperStyle.PLAIN) return@drawBehind
-            val step = spacing.toPx()
+            val step = com.example.fucknotes.data.ink.paperPitch(style, spacing.value) * density
             if (step <= 0f) return@drawBehind
 
             when (style) {

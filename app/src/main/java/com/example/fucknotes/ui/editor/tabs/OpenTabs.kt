@@ -81,7 +81,7 @@ object OpenTabs {
     fun bind(repo: NotesRepository, settings: SettingsRepository, scope: CoroutineScope) {
         scope.launch {
             val restored = settings.openTabIds.first().mapNotNull { id ->
-                repo.getNote(id)?.takeIf { it.deletedAt == null }?.let { Tab(it.id, it.title) }
+                repo.tabTitle(id)?.let { Tab(id, it) }
             }
             val fresh = tabs.filterNot { tab -> restored.any { it.noteId == tab.noteId } }
             tabs = restored + fresh

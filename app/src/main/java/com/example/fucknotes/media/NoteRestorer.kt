@@ -38,6 +38,7 @@ class NoteRestorer(
     companion object {
         fun decide(payload: NotePayload, installId: String, existing: NoteEntity?): Decision = when {
             payload.installId != installId || existing == null || existing.deletedAt != null -> Decision.CREATE
+            existing.locked -> Decision.KEEP_EXISTING
             payload.updatedAt > existing.updatedAt -> Decision.UPDATE_EXISTING
             else -> Decision.KEEP_EXISTING
         }

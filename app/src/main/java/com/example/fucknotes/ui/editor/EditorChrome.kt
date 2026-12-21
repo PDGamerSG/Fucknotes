@@ -5,7 +5,7 @@ package com.example.fucknotes.ui.editor
  *
  * One lock button cycles through the three states, so the page can be cleared without a settings
  * trip: tap once to keep only the pen bar, tap again to read with nothing but the page counter, tap
- * a third time to bring every control back. The stylus keeps writing in every state.
+ * a third time to bring every control back. Reading can also lock editing.
  */
 enum class EditorChrome {
     /** Every control: the note bar, the pen bar, the zoom readout and the attachment strip. */

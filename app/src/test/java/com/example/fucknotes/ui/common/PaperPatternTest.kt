@@ -14,11 +14,11 @@ class PaperPatternTest {
     }
 
     @Test fun dotsFillTheSheetOnTheGrid() {
-        val (mode, points, _) = paperPatternPoints(PaperStyle.DOTTED, 10f, 100f, 50f)!!
+        val (mode, points, _) = paperPatternPoints(PaperStyle.DOTTED, 20f, 100f, 50f)!!
         assertEquals(PointMode.Points, mode)
-        // x in 10..90 (9 columns), y in 10..40 (4 rows)
-        assertEquals(36, points.size)
-        assertTrue(points.all { it.x in 10f..90f && it.y in 10f..40f })
+        // Half a step in from the edge: x at 10, 30 … 90 (5 columns), y at 10 and 30 (2 rows).
+        assertEquals(10, points.size)
+        assertTrue(points.all { it.x in 10f..90f && it.y in 10f..30f })
     }
 
     @Test fun rulesAreLinePairsAndGridsAddColumns() {

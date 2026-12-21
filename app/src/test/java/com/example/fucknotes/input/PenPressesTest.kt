@@ -1,77 +1,131 @@
 package com.example.fucknotes.input
 
 import com.example.fucknotes.data.model.PenButton
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Every packet pattern the Focus Pen has been seen to produce must come out as one press. */
+/** Paired HID, keyboard and motion packets form one logical press and release. */
 class PenPressesTest {
-    private val a = 1L shl 32   // HID endpoint
-    private val b = 2L shl 32   // paired keyboard endpoint
+    private val hid = 1L shl 32
+    private val keyboard = 2L shl 32
+    private val primary = PenButton.PRIMARY
+    private val secondary = PenButton.SECONDARY
+    private val pressed = PenButtonEvent.Pressed(primary)
+    private val released = PenButtonEvent.Released(primary)
+    private val tapped = PenButtonEvent.Tapped(primary)
 
-    @Test fun aPlainDownUpIsOnePress() {
+    @Test fun aPlainDownUpHasBothEdges() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 1250))
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 2000))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 2100))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertEquals(released, presses.keyUp(primary, hid, 1250))
+        assertEquals(pressed, presses.keyDown(primary, hid, 2000))
+        assertEquals(released, presses.keyUp(primary, hid, 2100))
     }
 
-    @Test fun aDownFromOneEndpointAndAnUpFromAnotherIsStillOnePress() {
+    @Test fun aDifferentEndpointCanFinishTheSamePress() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        assertFalse("the other endpoint's up is the same press", presses.keyUp(PenButton.PRIMARY, b, 1400))
-        assertTrue(presses.keyDown(PenButton.PRIMARY, b, 3000))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 3200))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertEquals(released, presses.keyUp(primary, keyboard, 1400))
+        assertEquals(pressed, presses.keyDown(primary, keyboard, 3000))
+        assertEquals(released, presses.keyUp(primary, hid, 3200))
     }
 
-    @Test fun bothEndpointsReportingTheDownIsOnePress() {
+    @Test fun duplicateDownAndUpAreIgnored() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        assertFalse(presses.keyDown(PenButton.PRIMARY, b, 1004))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 1300))
-        assertFalse("a second up for the same press stays quiet", presses.keyUp(PenButton.PRIMARY, b, 1301))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertNull(presses.keyDown(primary, keyboard, 1004))
+        assertEquals(released, presses.keyUp(primary, hid, 1300))
+        assertNull(presses.keyUp(primary, keyboard, 1301))
     }
 
-    @Test fun repeatsWhileHeldNeverCount() {
+    @Test fun fastDownUpPairsFromTheSameEndpointStillHaveBothEdges() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        assertFalse(presses.keyDown(PenButton.PRIMARY, a, 1500, repeat = true))
-        assertFalse(presses.keyDown(PenButton.PRIMARY, a, 2000, repeat = true))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 2100))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertEquals(released, presses.keyUp(primary, hid, 1030))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1060))
+        assertEquals(released, presses.keyUp(primary, hid, 1090))
     }
 
-    @Test fun upOnlyFirmwareCountsEachUp() {
+    @Test fun delayedDownFromAnotherEndpointDoesNotReopenTheJustReleasedPress() {
         val presses = PenPresses()
-        assertTrue(presses.keyUp(PenButton.PRIMARY, a, 1000))
-        assertTrue(presses.keyUp(PenButton.PRIMARY, a, 1600))
-        assertFalse("but not within a blink", presses.keyUp(PenButton.PRIMARY, a, 1650))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertEquals(released, presses.keyUp(primary, hid, 1030))
+        assertNull(presses.keyDown(primary, keyboard, 1050))
+        assertNull(presses.keyUp(primary, keyboard, 1351))
     }
 
-    @Test fun aMotionButtonPacketForAHeldKeyIsTheSamePress() {
+    @Test fun repeatsDoNotRestartALongHold() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        assertFalse(presses.motionPress(PenButton.PRIMARY, b, 1200))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 1400))
-        presses.motionRelease(PenButton.PRIMARY)
-        // And the other way round.
-        assertTrue(presses.motionPress(PenButton.PRIMARY, b, 3000))
-        assertFalse(presses.keyDown(PenButton.PRIMARY, a, 3050))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertNull(presses.keyDown(primary, hid, 1500, repeat = true))
+        assertNull(presses.keyDown(primary, hid, 9000, repeat = true))
+        assertEquals(released, presses.keyUp(primary, hid, 10000))
+    }
+
+    @Test fun instantaneousPacketsProvideATapWithoutStartingAHold() {
+        val presses = PenPresses()
+        assertEquals(tapped, presses.keyUp(primary, hid, 1000))
+        assertEquals(tapped, presses.keyMultiple(primary, 1600))
+        assertNull(presses.keyUp(primary, keyboard, 1650))
+        assertEquals(tapped, presses.keyUp(primary, hid, 1800))
+    }
+
+    @Test fun relayReleaseWithoutDownStillCountsAsAClick() {
+        val relay = PenRelayEvents(PenPresses())
+        assertEquals(tapped, relay.up(primary, hid, 1000))
+    }
+
+    @Test fun relayDownAndUpStillPreserveHoldEdges() {
+        val relay = PenRelayEvents(PenPresses())
+        assertEquals(pressed, relay.down(primary, hid, 1000))
+        assertEquals(released, relay.up(primary, hid, 5000))
+    }
+
+    @Test fun motionReleaseCanEndAKeyPress() {
+        val presses = PenPresses()
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertNull(presses.motionPress(primary, keyboard, 1200))
+        assertEquals(released, presses.motionRelease(primary, keyboard, 1400))
+        assertNull(presses.keyUp(primary, hid, 1402))
+    }
+
+    @Test fun keyReleaseCanEndAMotionPress() {
+        val presses = PenPresses()
+        assertEquals(pressed, presses.motionPress(primary, keyboard, 3000))
+        assertNull(presses.keyDown(primary, hid, 3050))
+        assertEquals(released, presses.keyUp(primary, hid, 4000))
+        assertNull(presses.motionRelease(primary, keyboard, 4010))
+    }
+
+    @Test fun aLateMotionPacketDuringALongKeyHoldIsStillTheSamePress() {
+        val presses = PenPresses()
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertNull(presses.motionPress(primary, keyboard, 4000))
+        assertEquals(released, presses.keyUp(primary, hid, 4500))
     }
 
     @Test fun aLostReleaseDoesNotKillTheButton() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        // No up ever arrives; well after the stale window a new down is a new press.
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000 + PenPresses.STALE_AFTER_MS + 1))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertEquals(pressed, presses.keyDown(primary, hid, 3000))
+        assertEquals(released, presses.keyUp(primary, hid, 3300))
     }
 
     @Test fun differentButtonsAreIndependent() {
         val presses = PenPresses()
-        assertTrue(presses.keyDown(PenButton.PRIMARY, a, 1000))
-        assertTrue(presses.keyDown(PenButton.SECONDARY, a, 1010))
-        assertFalse(presses.keyUp(PenButton.SECONDARY, a, 1200))
-        assertFalse(presses.keyUp(PenButton.PRIMARY, a, 1300))
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        assertEquals(PenButtonEvent.Pressed(secondary), presses.keyDown(secondary, hid, 1010))
+        assertEquals(PenButtonEvent.Released(secondary), presses.keyUp(secondary, hid, 1200))
+        assertEquals(released, presses.keyUp(primary, hid, 1300))
+    }
+
+    @Test fun focusResetDiscardsAnInterruptedRelease() {
+        val presses = PenPresses()
+        assertEquals(pressed, presses.keyDown(primary, hid, 1000))
+        presses.reset(4000)
+        assertNull(presses.keyUp(primary, hid, 4100))
+        assertEquals(pressed, presses.keyDown(primary, hid, 4200))
+        assertEquals(released, presses.keyUp(primary, hid, 4500))
     }
 }

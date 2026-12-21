@@ -42,7 +42,7 @@ class EditorTabBarTest {
 
         compose.onNodeWithContentDescription("Scratch tab").performClick()
         compose.onNodeWithContentDescription("Close Lecture").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Open another note").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("New notebook").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(listOf(3L), selected)
             assertEquals(listOf(1L), closed)

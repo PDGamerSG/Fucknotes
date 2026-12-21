@@ -11,7 +11,13 @@ tablet was not to be used that day.
   visible to it.
 - The app keeps a **`Fucknotes/`** folder in that Drive. Inside it, one folder per collection,
   nested the way the rail is nested, plus **`Unfiled/`** and **`Archive/`**. In each folder,
-  one **PDF per note**, named after the note.
+  one **PDF per unlocked note**, named after the note.
+- Long-press a note and choose **More actions → Lock note** to require device authentication.
+  A locked note keeps its title on the shelf. Its preview is hidden and its body is excluded
+  from search. New uploads pause until you remove the lock. Existing Drive copies and exported
+  files remain readable. The lock controls access in the app and does not encrypt storage.
+  Backups and manual exports that include locked notes require authentication and produce
+  readable files. The lock is restored from a local backup.
 - Every PDF is an **editable export**: a normal PDF for any reader, with the note's own data
   attached as embedded files (`note.json` and the page images). Opening such a PDF in Fucknotes —
   from Drive, a share, a file manager — restores the note with its ink, paper, pages, images and
@@ -23,7 +29,11 @@ tablet was not to be used that day.
 - **Restore notes from Drive** walks the folder and brings in every note that is not on this
   device, filed under the same collection names. A plain PDF someone dropped into the folder by
   hand is imported as pages with ink on top.
-- **Log out** forgets the account and the bookkeeping; the files stay in the Drive.
+- If an account needs renewed permission, choose **Reconnect Drive** from the Drive menu or
+  Settings. This keeps local sync history and requests the connected Google account.
+- **Log out** forgets the account and sync history. Files stay in Drive. On signing in again,
+  the app looks for its existing files in known folders by install ID and local note ID before
+  uploading. It does not match files by title.
 
 ## One-time setup in Google Cloud
 

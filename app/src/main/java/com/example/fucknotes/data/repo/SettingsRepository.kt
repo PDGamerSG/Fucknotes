@@ -19,6 +19,7 @@ import com.example.fucknotes.data.model.PenPreset
 import com.example.fucknotes.data.model.PenButtonAction
 import com.example.fucknotes.data.model.SortOrder
 import com.example.fucknotes.data.model.ThemeMode
+import com.example.fucknotes.data.model.ToolbarPosition
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -57,6 +58,8 @@ class SettingsRepository(private val context: Context) {
         val biometricUnlock = booleanPreferencesKey("biometric_unlock")
         val fingerDrawing = booleanPreferencesKey("finger_drawing")
         val fingerInputMode = stringPreferencesKey("finger_input_mode")
+        val autoHideControls = booleanPreferencesKey("auto_hide_controls")
+        val eraserRadius = intPreferencesKey("eraser_radius")
         val zoomLocked = booleanPreferencesKey("zoom_locked")
         val penTray = stringPreferencesKey("pen_tray")
         val selectedPen = intPreferencesKey("selected_pen")
@@ -73,6 +76,9 @@ class SettingsRepository(private val context: Context) {
         val driveLastError = stringPreferencesKey("drive_last_error")
         val editablePdfExports = booleanPreferencesKey("editable_pdf_exports")
         val toolbarHidden = stringSetPreferencesKey("toolbar_hidden")
+        val toolbarPosition = stringPreferencesKey("toolbar_position")
+        val lockReadingMode = booleanPreferencesKey("lock_reading_mode")
+        val homeSidebarCollapsed = booleanPreferencesKey("home_sidebar_collapsed")
         val sketchyShapes = booleanPreferencesKey("sketchy_shapes")
     }
 
@@ -103,6 +109,8 @@ class SettingsRepository(private val context: Context) {
         val fingerInputMode: FingerInputMode = FingerInputMode.DRAW,
         /** Whether a pinch may change the page scale. Scrolling works either way. */
         val zoomLocked: Boolean = false,
+        val autoHideControls: Boolean = true,
+        val eraserRadius: Int = 6,
         /**
          * The pen case, kept app-wide rather than per note.
          *
@@ -114,7 +122,7 @@ class SettingsRepository(private val context: Context) {
         /** Which tray slot is in hand, so a note opens with the pen last written with. */
         val selectedPen: Int = 0,
         val penPrimaryAction: PenButtonAction = PenButtonAction.TOGGLE_ERASER,
-        val penSecondaryAction: PenButtonAction = PenButtonAction.UNDO,
+        val penSecondaryAction: PenButtonAction = PenButtonAction.CYCLE_PEN_COLOR,
         val penTertiaryAction: PenButtonAction = PenButtonAction.REDO,
         /** The Google account whose Drive holds the notes folder; blank when not logged in. */
         val driveEmail: String = "",
@@ -133,6 +141,9 @@ class SettingsRepository(private val context: Context) {
         val hiddenToolbarItems: Set<String> = emptySet(),
         /** Shapes are drawn hand-drawn style; off gives exact geometry. */
         val sketchyShapes: Boolean = true,
+        val toolbarPosition: ToolbarPosition = ToolbarPosition.TOP,
+        val lockReadingMode: Boolean = true,
+        val homeSidebarCollapsed: Boolean = false,
     ) {
         val driveSignedIn: Boolean get() = driveEmail.isNotBlank()
     }
@@ -168,6 +179,8 @@ class SettingsRepository(private val context: Context) {
             this[Keys.fingerInputMode],
             if (this[Keys.fingerDrawing] == false) FingerInputMode.HAND else FingerInputMode.DRAW,
         ),
+        autoHideControls = this[Keys.autoHideControls] ?: true,
+        eraserRadius = (this[Keys.eraserRadius] ?: 6).coerceIn(2, 36),
         zoomLocked = this[Keys.zoomLocked] ?: false,
         // A tray written by an older build — or half-written — falls back whole rather than
         // leaving the user with an empty pen case.
@@ -176,7 +189,7 @@ class SettingsRepository(private val context: Context) {
         ),
         selectedPen = this[Keys.selectedPen] ?: 0,
         penPrimaryAction = enumOr(this[Keys.penPrimaryAction], PenButtonAction.TOGGLE_ERASER),
-        penSecondaryAction = enumOr(this[Keys.penSecondaryAction], PenButtonAction.UNDO),
+        penSecondaryAction = enumOr(this[Keys.penSecondaryAction], PenButtonAction.CYCLE_PEN_COLOR),
         penTertiaryAction = enumOr(this[Keys.penTertiaryAction], PenButtonAction.REDO),
         driveEmail = this[Keys.driveEmail].orEmpty(),
         driveName = this[Keys.driveName].orEmpty(),
@@ -187,6 +200,9 @@ class SettingsRepository(private val context: Context) {
         editablePdfExports = this[Keys.editablePdfExports] ?: true,
         hiddenToolbarItems = this[Keys.toolbarHidden].orEmpty(),
         sketchyShapes = this[Keys.sketchyShapes] ?: true,
+        toolbarPosition = enumOr(this[Keys.toolbarPosition], ToolbarPosition.TOP),
+        lockReadingMode = this[Keys.lockReadingMode] ?: true,
+        homeSidebarCollapsed = this[Keys.homeSidebarCollapsed] ?: false,
     )
 
     private inline fun <reified T : Enum<T>> enumOr(raw: String?, fallback: T): T =
@@ -206,6 +222,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLastBackupAt(stamp: String) = edit { it[Keys.lastBackupAt] = stamp }
     suspend fun setBiometricUnlock(v: Boolean) = edit { it[Keys.biometricUnlock] = v }
     suspend fun setFingerInputMode(v: FingerInputMode) = edit { it[Keys.fingerInputMode] = v.name }
+    suspend fun setAutoHideControls(v: Boolean) = edit { it[Keys.autoHideControls] = v }
+    suspend fun setEraserRadius(v: Int) = edit { it[Keys.eraserRadius] = v.coerceIn(2, 36) }
     suspend fun setZoomLocked(v: Boolean) = edit { it[Keys.zoomLocked] = v }
     suspend fun setPenTray(pens: List<PenPreset>) = edit { it[Keys.penTray] = json.encodeToString(pens) }
     suspend fun setSelectedPen(index: Int) = edit { it[Keys.selectedPen] = index }
@@ -223,6 +241,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun updateHiddenToolbarItems(change: (Set<String>) -> Set<String>) =
         edit { it[Keys.toolbarHidden] = change(it[Keys.toolbarHidden].orEmpty()) }
     suspend fun setSketchyShapes(v: Boolean) = edit { it[Keys.sketchyShapes] = v }
+    suspend fun setToolbarPosition(v: ToolbarPosition) = edit { it[Keys.toolbarPosition] = v.name }
+    suspend fun setLockReadingMode(v: Boolean) = edit { it[Keys.lockReadingMode] = v }
+    suspend fun setHomeSidebarCollapsed(v: Boolean) = edit { it[Keys.homeSidebarCollapsed] = v }
     suspend fun clearDriveAccount() = edit {
         it.remove(Keys.driveEmail); it.remove(Keys.driveName); it.remove(Keys.driveRootId)
         it.remove(Keys.driveLastSyncAt); it.remove(Keys.driveLastError)

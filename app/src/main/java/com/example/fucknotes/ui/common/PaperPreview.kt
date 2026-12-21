@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import com.example.fucknotes.data.ink.dotStride
+import com.example.fucknotes.data.ink.paperPitch
+import com.example.fucknotes.data.ink.paperStart
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -42,6 +45,8 @@ fun PaperPreview(
     zoom: Float = 0.30f,
     corner: Dp = 8.dp,
     border: Boolean = true,
+    /** True-size thumbnails scale the rule spacing along with the handwriting. */
+    pageWidthDp: Float? = null,
 ) {
     val shape = RoundedCornerShape(corner)
     Box(
@@ -53,8 +58,9 @@ fun PaperPreview(
             )
             .fillMaxSize()
             .drawWithCache {
-                val step = (spacingDp * zoom * density).coerceAtLeast(2.5f)
-                val pattern = paperPatternPoints(style, step, size.width, size.height)
+                val scale = if (pageWidthDp != null && pageWidthDp > 0f) size.width / pageWidthDp else zoom * density
+                val pitch = (paperPitch(style, spacingDp, pageWidthDp ?: 0f) * scale).coerceAtLeast(2.5f)
+                val pattern = paperPatternPoints(style, pitch, size.width, size.height)
                 onDrawBehind {
                     drawRect(paperColor)
                     pattern?.let { (mode, points, width) ->
@@ -85,13 +91,14 @@ internal fun paperPatternPoints(
             return Triple(PointMode.Lines, points, 1.25f)
         }
         PaperStyle.DOTTED -> {
-            var y = step
+            val stride = dotStride(style, step)
+            var y = paperStart(style, step)
             while (y < height) {
-                var x = step
-                while (x < width) { points += Offset(x, y); x += step }
-                y += step
+                var x = paperStart(style, step)
+                while (x < width) { points += Offset(x, y); x += stride }
+                y += stride
             }
-            return Triple(PointMode.Points, points, 3.8f)
+            return Triple(PointMode.Points, points, 3.2f)
         }
         PaperStyle.PLAIN -> return null
     }

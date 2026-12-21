@@ -87,14 +87,14 @@ fun TypedEditor(
                 else state.colorArgb.paperColorOr(MaterialTheme.colorScheme.background),
             )
     ) {
-        TextField(
-            value = state.title,
-            onValueChange = viewModel::setTitle,
-            placeholder = { Text("Title", style = MaterialTheme.typography.titleLarge) },
-            textStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-            singleLine = true,
-            colors = transparentTextFieldColors(state.darkReader),
-            modifier = Modifier.fillMaxWidth(),
+        // Notes are named on the shelf, so a stray tap in here can never rename one.
+        if (state.title.isNotBlank()) Text(
+            state.title,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = if (state.darkReader) Color(0xFFECEAF4) else Color(0xFF1B1B1F),
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
         )
 
         Box(Modifier.weight(1f)) {

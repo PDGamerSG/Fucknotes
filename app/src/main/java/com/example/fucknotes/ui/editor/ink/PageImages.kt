@@ -42,14 +42,27 @@ private val imageCache = object : LruCache<String, Bitmap>(
 @Composable
 internal fun rememberPageImages(attachments: List<AttachmentEntity>, maxEdge: Int = 2048): Map<Long, Bitmap> {
     val images by produceState<Map<Long, Bitmap>>(emptyMap(), attachments, maxEdge) {
-        value = withContext(Dispatchers.IO) {
-            attachments.associate { image ->
-                val key = "${image.path}:$maxEdge"
-                val bitmap = imageCache.get(key) ?: runCatching {
-                    MediaStore.decodeImage(File(image.path), maxEdge).also { imageCache.put(key, it) }
+        // Publish the visible page immediately. A fling can change the band before all its
+        // neighbours decode, so never hold a cache hit back behind a slow file.
+        val ready = mutableMapOf<Long, Bitmap>()
+        val missing = attachments.filter { image ->
+            val hit = imageCache.get("${image.path}:$maxEdge")
+            if (hit != null) ready[image.id] = hit
+            hit == null
+        }
+        value = ready.toMap()
+        for (image in missing) {
+            val key = "${image.path}:$maxEdge"
+            val bitmap = withContext(Dispatchers.IO) {
+                imageCache.get(key) ?: runCatching {
+                    MediaStore.decodeImage(File(image.path), maxEdge).also {
+                        it.prepareToDraw()
+                        imageCache.put(key, it)
+                    }
                 }.getOrNull()
-                image.id to bitmap
-            }.mapNotNull { (id, bitmap) -> bitmap?.let { id to it } }.toMap()
+            } ?: continue
+            ready[image.id] = bitmap
+            value = ready.toMap()
         }
     }
     return images
@@ -63,27 +76,40 @@ internal fun PageImages(
     notebook: Boolean,
     darkReader: Boolean = false,
 ) {
-    // Which page images are near the viewport is derived state: the camera moves every frame
-    // while the page scrolls, but this only changes — and only recomposes — when an image enters
-    // or leaves the band. The band is a viewport tall on each side, so the next page is already
-    // decoded before it comes into view.
-    val visibleIds by remember(attachments, page) {
+    val byPage = remember(attachments) {
+        attachments.filter { it.pageIndex != null && it.pageWidth > 0 && it.pageHeight > 0 }
+            .groupBy { it.pageIndex!! }
+    }
+    if (byPage.isEmpty()) return
+    val band by remember(camera, page, notebook) {
         derivedStateOf {
-            val viewportHeightWorld = camera.viewportHeightPx / camera.scale.coerceAtLeast(0.01f)
-            val bounds = camera.visibleWorldBounds(camera.viewportWidthPx, camera.viewportHeightPx)
-            val near = WorldRect(bounds.left, bounds.top - viewportHeightWorld, bounds.right, bounds.bottom + viewportHeightWorld)
-            attachments.filter { image ->
-                image.pageIndex != null && image.pageWidth > 0 && image.pageHeight > 0 &&
-                    near.overlaps(
-                        image.pageX, image.pageY + NotebookLayout.topOf(image.pageIndex, page),
-                        image.pageX + image.pageWidth,
-                        image.pageY + NotebookLayout.topOf(image.pageIndex, page) + image.pageHeight,
-                    )
-            }.map { it.id }
+            if (!notebook) 0..0 else {
+                val bounds = camera.visibleWorldBounds(camera.viewportWidthPx, camera.viewportHeightPx)
+                val start = NotebookLayout.pageIndexAt(bounds.top, page).coerceAtLeast(0)
+                val end = NotebookLayout.pageIndexAt(bounds.bottom, page).coerceAtLeast(start)
+                start..end
+            }
         }
     }
-    val near = remember(attachments, visibleIds) { attachments.filter { it.id in visibleIds } }
-    val bitmaps = rememberPageImages(near)
+    val near = remember(byPage, band) {
+        buildList {
+            for (i in band) addAll(byPage[i].orEmpty())
+            addAll(byPage[band.last + 1].orEmpty())
+            addAll(byPage[band.first - 1].orEmpty())
+        }
+    }
+    // At overview zoom a viewport can show dozens of pages. Decode at a matching resolution.
+    val edge by remember(camera, page, notebook) {
+        derivedStateOf {
+            val pixels = maxOf(page.widthDp, page.heightDp) * camera.scale
+            when {
+                !notebook || pixels > 1024f -> 2048
+                pixels > 512f -> 1024
+                else -> 512
+            }
+        }
+    }
+    val bitmaps = rememberPageImages(near, edge)
     Canvas(Modifier.fillMaxSize()) {
         val bounds = camera.visibleWorldBounds(size.width, size.height)
         drawIntoCanvas { canvas ->

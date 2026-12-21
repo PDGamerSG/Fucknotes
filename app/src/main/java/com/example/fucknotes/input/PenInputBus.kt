@@ -12,28 +12,23 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Process-local bridge from Android stylus button events to the active editor. */
 object PenInputBus {
-    private val _buttons = MutableSharedFlow<PenButton>(
-        extraBufferCapacity = 8,
+    private val _events = MutableSharedFlow<PenButtonEvent>(
+        extraBufferCapacity = 32,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
-    val buttons: SharedFlow<PenButton> = _buttons
+    val events: SharedFlow<PenButtonEvent> = _events
 
     /** Last raw hardware event, exposed temporarily so an attached pen can be identified. */
     private val _lastDebugEvent = MutableStateFlow<String?>(null)
     val lastDebugEvent: StateFlow<String?> = _lastDebugEvent.asStateFlow()
 
-    // The Focus Pen can report one press through both its standalone HID endpoint and the paired
-    // keyboard endpoint.  Collapse that duplicate packet so an undo/redo or eraser toggle happens
-    // exactly once.
-    private var lastButton: PenButton? = null
-    private var lastAtMs: Long = 0L
+    fun emit(event: PenButtonEvent) {
+        _events.tryEmit(event)
+    }
 
-    fun emit(button: PenButton) {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (button == lastButton && now - lastAtMs < 100L) return
-        lastButton = button
-        lastAtMs = now
-        _buttons.tryEmit(button)
+    fun recordRelayEvent(button: PenButton, down: Boolean) {
+        val edge = if (down) "down" else "up"
+        _lastDebugEvent.value = "Focus Pen ADB relay: $edge mapped=${button.name}"
     }
 
     fun recordKeyEvent(event: KeyEvent, mappedButton: PenButton? = null) {

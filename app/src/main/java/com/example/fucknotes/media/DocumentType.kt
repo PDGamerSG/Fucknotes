@@ -8,6 +8,7 @@ package com.example.fucknotes.media
  * witness. Pure Kotlin so the rules are checked on the JVM.
  */
 object DocumentType {
+    const val MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     const val MIME_PDF = "application/pdf"
     const val MIME_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     const val MIME_PPT = "application/vnd.ms-powerpoint"
@@ -23,13 +24,16 @@ object DocumentType {
 
     val pdfTypes: Set<String> = setOf(MIME_PDF, "application/x-pdf")
 
-    enum class Kind { PDF, SLIDES }
+    enum class Kind(val label: String) {
+        PDF("PDF"), SLIDES("presentation"), DOCX("Word document")
+    }
 
-    /** PDF or slides, or null when neither the type nor the name says so. */
+    /** Returns null for unsupported files. */
     fun kindOf(type: String?, name: String?): Kind? {
         val mime = type.orEmpty().substringBefore(';').trim().lowercase()
         val file = name.orEmpty().trim().lowercase()
         return when {
+            mime == MIME_DOCX || file.endsWith(".docx") -> Kind.DOCX
             mime in slideTypes || file.endsWith(".pptx") || file.endsWith(".ppt") -> Kind.SLIDES
             mime in pdfTypes || file.endsWith(".pdf") -> Kind.PDF
             else -> null

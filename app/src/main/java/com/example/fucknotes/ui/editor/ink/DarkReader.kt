@@ -122,7 +122,7 @@ internal fun Brush.forNight(tool: InkTool): Brush {
 /** A stroke drawn with a night brush, back in the brush it stands for; any other stroke as is. */
 internal fun Stroke.daylight(): Stroke {
     val real = daylightBrushes[brush] ?: return this
-    return Stroke(brush = real, inputs = inputs)
+    return copy(real)
 }
 
 /**
@@ -132,10 +132,8 @@ internal fun Stroke.daylight(): Stroke {
 private val nightStrokes: MutableMap<Stroke, Stroke> = Collections.synchronizedMap(WeakHashMap())
 
 internal fun InkStroke.forDarkReader(): Stroke = nightStrokes.getOrPut(stroke) {
-    Stroke(
-        brush = stroke.brush.copyWithColorIntArgb(darkReaderArgb(stroke.brush.colorIntArgb, tool)),
-        inputs = stroke.inputs,
-    )
+    // Only the colour differs, so the copy shares the outline that was already built.
+    stroke.copy(stroke.brush.copyWithColorIntArgb(darkReaderArgb(stroke.brush.colorIntArgb, tool)))
 }
 
 // ---- night colours that were stored by mistake ------------------------------

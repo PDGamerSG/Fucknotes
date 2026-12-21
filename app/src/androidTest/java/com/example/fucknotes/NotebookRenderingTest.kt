@@ -93,6 +93,49 @@ class NotebookRenderingTest {
         }
     }
 
+    @Test fun pdfProgressAndPageContentsSurviveBitmapReuseAndResize() = runBlocking {
+        val source = temporary("pdf")
+        val colors = listOf(Color.RED, Color.WHITE, Color.BLUE)
+        val doc = PdfDocument()
+        try {
+            colors.forEachIndexed { index, color ->
+                val width = if (index == 2) 400 else 300
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(width, 400, index + 1).create())
+                try {
+                    // Leave page two blank to catch stale pixels from the reused bitmap.
+                    if (index != 1) page.canvas.drawColor(color)
+                } finally { doc.finishPage(page) }
+            }
+            source.outputStream().use { doc.writeTo(it) }
+        } finally { doc.close() }
+        val imported = mutableListOf<Pair<Int, Int>>()
+        val id = PdfImporter(context, repo).import(Uri.fromFile(source), null) { done, total ->
+            imported.add(done to total)
+        }.also(notes::add)
+        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), imported)
+        val stages = mutableListOf<String>()
+        val output = exporter.export(requireNotNull(repo.getNote(id)), ExportFormat.PDF) {
+            stages.add(it)
+        }.also(files::add)
+        assertEquals(3, stages.count { it.contains("page ") })
+        assertTrue(stages.last().contains("writing file"))
+        PdfRenderer(ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            assertEquals(3, pdf.pageCount)
+            colors.forEachIndexed { index, expected ->
+                pdf.openPage(index).use { page ->
+                    val bitmap = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
+                    try {
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val actual = bitmap.getPixel(150, 200)
+                        for (shift in listOf(0, 8, 16)) {
+                            assertTrue(kotlin.math.abs(((actual ushr shift) and 255) - ((expected ushr shift) and 255)) < 10)
+                        }
+                    } finally { bitmap.recycle() }
+                }
+            }
+        }
+    }
+
     @Test fun imageImportPreservesTransparencyAndDuplicatedImages() = runBlocking {
         val source = temporary("png")
         val bitmap = Bitmap.createBitmap(80, 50, Bitmap.Config.ARGB_8888)

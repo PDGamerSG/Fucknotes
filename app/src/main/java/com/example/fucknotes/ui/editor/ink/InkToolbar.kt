@@ -3,29 +3,27 @@ package com.example.fucknotes.ui.editor.ink
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Gesture
-import androidx.compose.material.icons.outlined.Handyman
-import androidx.compose.material.icons.outlined.Highlight
-import androidx.compose.material.icons.outlined.HighlightAlt
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.PanTool
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.common.AppMenu
+import com.example.fucknotes.ui.common.BelowBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,11 +57,9 @@ const val RED_HIGHLIGHTER_LABEL = "Temporary red highlighter (fades after you st
  * restores exactly the nib that slot was last set to — the behaviour of a real pen case. Tapping
  * the pen already in hand opens its colour and width.
  *
- * The bar is always one row. It sits beside the note bar, so on an upright tablet it has about
- * half the width it has on a tablet lying down; rather than drop to a second row it tightens its
- * buttons and folds the tools that no longer fit behind one "More tools" button
- * ([ToolbarLayout.fit]). The pens stay out: they are what the bar is for. Anything in [hidden]
- * has been put away from the ⋯ menu and is not on the bar at all.
+ * The horizontal bar tightens its buttons and folds tools behind "More tools" to fit
+ * beside the note bar ([ToolbarLayout.fit]). The vertical bar scrolls the tools and pens
+ * below a fixed lock button. Both layouts respect the items put away in the ⋯ menu.
  *
  * The lock is the one control that changes the chrome itself: it steps [chrome] through
  * [EditorChrome.next], so the same button clears the page down to the pen bar and then to nothing
@@ -93,7 +89,11 @@ fun InkToolbar(
     /** Shapes are drawn hand-drawn style; the Shapes menu's "Clean lines" switch turns it off. */
     sketchyShapes: Boolean = true,
     onSketchyShapes: (Boolean) -> Unit = {},
+    vertical: Boolean = false,
+    eraserRadius: Int = 6,
+    onEraserRadius: (Int) -> Unit = {},
 ) {
+    var eraserOpen by remember { mutableStateOf(false) }
     var editingPen by remember { mutableIntStateOf(-1) }
     var shapesOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
@@ -102,8 +102,8 @@ fun InkToolbar(
     // The compact bar stands alone, so it carries the one note action the hand reaches for most.
     val undoShown = chrome == EditorChrome.COMPACT
 
-    BoxWithConstraints(modifier.widthIn(max = 736.dp)) {
-        val fit = ToolbarLayout.fit(
+    BoxWithConstraints(if (vertical) modifier.heightIn(max = 736.dp) else modifier.widthIn(max = 736.dp)) {
+        val fit = if (vertical) ToolbarLayout.Fit(ToolbarLayout.SLOT_DP, slots.tools.size) else ToolbarLayout.fit(
             availableDp = maxWidth.value,
             toolCount = slots.tools.size,
             penCount = slots.pens.size,
@@ -122,11 +122,11 @@ fun InkToolbar(
             ToolbarTool.FINGER -> false
         }
         fun iconOf(item: ToolbarTool): ImageVector = when (item) {
-            ToolbarTool.ERASER -> EraserIcon
-            ToolbarTool.SELECT -> Icons.Outlined.HighlightAlt
+            ToolbarTool.ERASER -> InkIcons.Eraser
+            ToolbarTool.SELECT -> InkIcons.Lasso
             ToolbarTool.FINGER -> fingerModeIcon(fingerInputMode)
-            ToolbarTool.SHAPES -> Icons.Outlined.Category
-            ToolbarTool.RED_HIGHLIGHTER -> Icons.Outlined.Highlight
+            ToolbarTool.SHAPES -> InkIcons.Shapes
+            ToolbarTool.RED_HIGHLIGHTER -> InkIcons.Highlighter
         }
         val shapesMenu: @Composable () -> Unit = {
             ShapesMenu(
@@ -139,136 +139,185 @@ fun InkToolbar(
             )
         }
 
-        FloatingPanel {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (undoShown) ToolButton(
-                    icon = Icons.AutoMirrored.Outlined.Undo, label = "Undo",
-                    enabled = canUndo, onClick = onUndo, size = slot,
-                )
-
-                inline.forEach { item ->
-                    when (item) {
-                        ToolbarTool.ERASER -> ToolButton(
-                            icon = EraserIcon, label = "Eraser", selected = tool == InkTool.ERASER,
-                            onClick = { onSelectTool(InkTool.ERASER) }, size = slot,
-                        )
-                        ToolbarTool.SELECT -> ToolButton(
-                            icon = Icons.Outlined.HighlightAlt, label = "Select: circle strokes to move them",
-                            selected = tool == InkTool.LASSO, onClick = { onSelectTool(InkTool.LASSO) }, size = slot,
-                        )
-                        ToolbarTool.FINGER -> ToolButton(
-                            icon = fingerModeIcon(fingerInputMode),
-                            label = "Finger input: ${fingerInputMode.label}. Tap for ${fingerInputMode.next().label}",
-                            modifier = Modifier.semantics { stateDescription = fingerInputMode.description },
-                            onClick = { onFingerInputMode(fingerInputMode.next()) }, size = slot,
-                        )
-                        ToolbarTool.SHAPES -> Box {
-                            ToolButton(
-                                icon = Icons.Outlined.Category, label = "Shapes", selected = tool == InkTool.SHAPE,
-                                modifier = Modifier.semantics { stateDescription = shape.label },
-                                onClick = { shapesOpen = true }, size = slot,
-                            )
-                            shapesMenu()
-                        }
-                        ToolbarTool.RED_HIGHLIGHTER -> ToolButton(
-                            icon = Icons.Outlined.Highlight, label = RED_HIGHLIGHTER_LABEL,
-                            selected = tool == InkTool.LASER, tint = Color(0xFFE84158),
-                            onClick = { onSelectTool(InkTool.LASER) }, size = slot,
-                        )
-                    }
-                }
-
-                if (folded.isNotEmpty()) {
-                    // The button wears the folded tool that is in hand, so the page never
-                    // erases or selects without the bar saying so.
-                    val held = folded.firstOrNull(::inHand)
-                    Box {
-                        ToolButton(
-                            icon = held?.let(::iconOf) ?: Icons.Outlined.Handyman,
-                            label = "More tools",
-                            selected = held != null,
-                            modifier = Modifier.semantics { stateDescription = held?.label ?: "No tool from this menu in hand" },
-                            onClick = { moreOpen = true }, size = slot,
-                        )
-                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            folded.forEach { item ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(if (item == ToolbarTool.FINGER) "Finger input: ${fingerInputMode.label}" else item.label)
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            iconOf(item), contentDescription = null,
-                                            tint = if (item == ToolbarTool.RED_HIGHLIGHTER) Color(0xFFE84158)
-                                            else androidx.compose.material3.LocalContentColor.current,
-                                        )
-                                    },
-                                    trailingIcon = { if (inHand(item)) Icon(Icons.Filled.Check, contentDescription = "In hand") },
-                                    onClick = {
-                                        when (item) {
-                                            ToolbarTool.ERASER -> { moreOpen = false; onSelectTool(InkTool.ERASER) }
-                                            ToolbarTool.SELECT -> { moreOpen = false; onSelectTool(InkTool.LASSO) }
-                                            // Stays open: the mode is cycled, and its name is the row's text.
-                                            ToolbarTool.FINGER -> onFingerInputMode(fingerInputMode.next())
-                                            ToolbarTool.SHAPES -> { moreOpen = false; shapesOpen = true }
-                                            ToolbarTool.RED_HIGHLIGHTER -> { moreOpen = false; onSelectTool(InkTool.LASER) }
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        if (ToolbarTool.SHAPES in folded) shapesMenu()
-                    }
-                }
-
-                if (slots.tools.isNotEmpty()) ToolDivider()
-
-                Row(
-                    Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()).height(slot),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val swatch: @Composable (Int, Boolean) -> Unit = { slotIndex, highlighter ->
-                        pens.getOrNull(slotIndex)?.let { pen ->
-                            val active = tool == pen.tool && selectedPen == slotIndex
-                            Box {
-                                PenGlyph(
-                                    pen = pen,
-                                    active = active,
-                                    highlighter = highlighter,
-                                    onClick = { if (active) editingPen = slotIndex else onSelectPen(slotIndex) },
-                                    darkReader = darkReader,
-                                    size = slot,
-                                )
-                                if (editingPen == slotIndex) {
-                                    PenEditorPopup(
-                                        pen = pen,
-                                        onDismiss = { editingPen = -1 },
-                                        onChange = { nextColor, width -> onEditPen(slotIndex, nextColor, width) },
-                                        darkReader = darkReader,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    slots.pens.forEach { swatch(it, false) }
-                    // The highlighters are real tray slots too, so each keeps its own translucent
-                    // width and colour.
-                    if (slots.pens.isNotEmpty() && slots.highlighters.isNotEmpty()) ToolDivider()
-                    slots.highlighters.forEach { swatch(it, true) }
-                }
-
+        val divider: @Composable () -> Unit = {
+            if (vertical) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp).width(20.dp))
+            } else {
                 ToolDivider()
-                ToolButton(
-                    icon = if (chrome == EditorChrome.FULL) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
-                    label = chrome.lockLabel, selected = chrome != EditorChrome.FULL,
-                    onClick = onCycleChrome, size = slot,
-                )
+            }
+        }
+        val tools: @Composable () -> Unit = {
+            if (undoShown) ToolButton(
+                icon = InkIcons.Undo, label = "Undo",
+                enabled = canUndo, onClick = onUndo, size = slot,
+            )
+
+            inline.forEach { item ->
+                when (item) {
+                    ToolbarTool.ERASER -> Box {
+                        ToolButton(
+                            icon = InkIcons.Eraser, label = "Eraser", selected = tool == InkTool.ERASER,
+                            onClick = { onSelectTool(InkTool.ERASER) }, onLongClick = { eraserOpen = true },
+                            onLongClickLabel = "Eraser size", size = slot,
+                        )
+                        EraserSizeMenu(eraserOpen, eraserRadius, onEraserRadius) { eraserOpen = false }
+                    }
+                    ToolbarTool.SELECT -> ToolButton(
+                        icon = InkIcons.Lasso, label = "Select: circle strokes to move them",
+                        selected = tool == InkTool.LASSO, onClick = { onSelectTool(InkTool.LASSO) }, size = slot,
+                    )
+                    ToolbarTool.FINGER -> ToolButton(
+                        icon = fingerModeIcon(fingerInputMode),
+                        label = "Finger input: ${fingerInputMode.label}. Tap for ${fingerInputMode.next().label}",
+                        modifier = Modifier.semantics { stateDescription = fingerInputMode.description },
+                        onClick = { onFingerInputMode(fingerInputMode.next()) }, size = slot,
+                    )
+                    ToolbarTool.SHAPES -> Box {
+                        ToolButton(
+                            icon = InkIcons.Shapes, label = "Shapes", selected = tool == InkTool.SHAPE,
+                            modifier = Modifier.semantics { stateDescription = shape.label },
+                            onClick = { shapesOpen = true }, size = slot,
+                        )
+                        shapesMenu()
+                    }
+                    ToolbarTool.RED_HIGHLIGHTER -> ToolButton(
+                        icon = InkIcons.Highlighter, label = RED_HIGHLIGHTER_LABEL,
+                        selected = tool == InkTool.LASER, tint = Color(0xFFE84158),
+                        onClick = { onSelectTool(InkTool.LASER) }, size = slot,
+                    )
+                }
+            }
+
+            if (folded.isNotEmpty()) {
+                // The button wears the folded tool that is in hand, so the page never
+                // erases or selects without the bar saying so.
+                val held = folded.firstOrNull(::inHand)
+                Box {
+                    ToolButton(
+                        icon = held?.let(::iconOf) ?: InkIcons.Tools,
+                        label = "More tools",
+                        selected = held != null,
+                        modifier = Modifier.semantics { stateDescription = held?.label ?: "No tool from this menu in hand" },
+                        onClick = { moreOpen = true }, size = slot,
+                    )
+                    AppMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }, offset = BelowBar) {
+                        folded.forEach { item ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (item == ToolbarTool.FINGER) "Finger input: ${fingerInputMode.label}" else item.label)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        iconOf(item), contentDescription = null,
+                                        tint = if (item == ToolbarTool.RED_HIGHLIGHTER) Color(0xFFE84158)
+                                        else androidx.compose.material3.LocalContentColor.current,
+                                    )
+                                },
+                                trailingIcon = { if (inHand(item)) Icon(Icons.Filled.Check, contentDescription = "In hand") },
+                                onClick = {
+                                    when (item) {
+                                        ToolbarTool.ERASER -> { moreOpen = false; onSelectTool(InkTool.ERASER) }
+                                        ToolbarTool.SELECT -> { moreOpen = false; onSelectTool(InkTool.LASSO) }
+                                        // Stays open: the mode is cycled, and its name is the row's text.
+                                        ToolbarTool.FINGER -> onFingerInputMode(fingerInputMode.next())
+                                        ToolbarTool.SHAPES -> { moreOpen = false; shapesOpen = true }
+                                        ToolbarTool.RED_HIGHLIGHTER -> { moreOpen = false; onSelectTool(InkTool.LASER) }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (ToolbarTool.SHAPES in folded) shapesMenu()
+                }
+            }
+        }
+        val swatches: @Composable () -> Unit = {
+            val swatch: @Composable (Int, Boolean) -> Unit = { slotIndex, highlighter ->
+                pens.getOrNull(slotIndex)?.let { pen ->
+                    val active = tool == pen.tool && selectedPen == slotIndex
+                    Box {
+                        PenGlyph(
+                            pen = pen,
+                            active = active,
+                            highlighter = highlighter,
+                            onClick = { if (active) editingPen = slotIndex else onSelectPen(slotIndex) },
+                            darkReader = darkReader,
+                            size = slot,
+                        )
+                        if (editingPen == slotIndex) {
+                            PenEditorPopup(
+                                pen = pen,
+                                onDismiss = { editingPen = -1 },
+                                onChange = { nextColor, width -> onEditPen(slotIndex, nextColor, width) },
+                                darkReader = darkReader,
+                            )
+                        }
+                    }
+                }
+            }
+            slots.pens.forEach { swatch(it, false) }
+            // The highlighters are real tray slots too, so each keeps its own translucent
+            // width and colour.
+            if (slots.pens.isNotEmpty() && slots.highlighters.isNotEmpty()) divider()
+            slots.highlighters.forEach { swatch(it, true) }
+        }
+        val lock: @Composable () -> Unit = {
+            ToolButton(
+                icon = if (chrome == EditorChrome.FULL) InkIcons.LockOpen else InkIcons.Lock,
+                label = chrome.lockLabel, selected = chrome != EditorChrome.FULL,
+                onClick = onCycleChrome, size = slot,
+            )
+        }
+
+        FloatingPanel {
+            val barPadding = Modifier.padding((ToolbarLayout.PANEL_PADDING_DP / 2).dp)
+            if (vertical) {
+                Column(barPadding, horizontalAlignment = Alignment.CenterHorizontally) {
+                    lock()
+                    divider()
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        tools()
+                        if (slots.tools.isNotEmpty()) divider()
+                        swatches()
+                    }
+                }
+            } else {
+                Row(barPadding, verticalAlignment = Alignment.CenterVertically) {
+                    tools()
+                    if (slots.tools.isNotEmpty()) divider()
+                    Row(
+                        Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()).height(slot),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        swatches()
+                    }
+                    divider()
+                    lock()
+                }
             }
         }
     }
 }
 
 /** The shapes to drag out, and whether they come out hand-drawn or exact. */
+/** Opened by holding the eraser, the way a pen's own settings open from the pen. */
+@Composable
+private fun EraserSizeMenu(expanded: Boolean, radius: Int, onRadius: (Int) -> Unit, onDismiss: () -> Unit) {
+    AppMenu(expanded = expanded, onDismissRequest = onDismiss, offset = BelowBar) {
+        var value by remember(radius) { mutableStateOf(radius.toFloat()) }
+        androidx.compose.foundation.layout.Column(Modifier.padding(14.dp).width(250.dp)) {
+            Text("Eraser size · ${value.toInt() * 2} pt")
+            androidx.compose.material3.Slider(
+                value = value, valueRange = 2f..36f, steps = 33,
+                onValueChange = { value = it }, onValueChangeFinished = { onRadius(value.toInt()) },
+            )
+        }
+    }
+}
+
 @Composable
 private fun ShapesMenu(
     expanded: Boolean,
@@ -278,7 +327,7 @@ private fun ShapesMenu(
     onPick: (InkShape) -> Unit,
     onSketchy: (Boolean) -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    AppMenu(expanded = expanded, onDismissRequest = onDismiss, offset = BelowBar) {
         InkShape.entries.forEach { choice ->
             DropdownMenuItem(
                 text = { Text(choice.label) },
@@ -304,7 +353,7 @@ private val InkShape.label: String get() = when (this) {
 }
 
 internal fun fingerModeIcon(mode: FingerInputMode) = when (mode) {
-    FingerInputMode.HAND -> Icons.Outlined.PanTool
-    FingerInputMode.DRAW -> Icons.Outlined.Gesture
-    FingerInputMode.DISABLED -> Icons.Outlined.Edit
+    FingerInputMode.HAND -> InkIcons.MovePage
+    FingerInputMode.DRAW -> InkIcons.FingerDraw
+    FingerInputMode.DISABLED -> InkIcons.PenOnly
 }

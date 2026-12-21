@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Image
@@ -25,6 +26,15 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import com.example.fucknotes.data.ink.PageSpec
+import com.example.fucknotes.ui.editor.ink.DefaultRuleColor
+import com.example.fucknotes.ui.editor.ink.PaperWhite
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,39 +82,42 @@ fun NoteTile(
     modifier: Modifier = Modifier,
 ) {
     val brand = MaterialTheme.brand
+    val card = RoundedCornerShape(14.dp)
     Column(
         modifier
-            .clip(RoundedCornerShape(Radii.card))
-            .then(interaction)
-            .padding(8.dp),
+            .clip(card)
+            .background(brand.tile)
+            .border(1.dp, brand.tileBorder, card)
+            .then(interaction),
     ) {
         // No elevation shadow: HWUI re-tessellates a spot shadow on every frame a node moves, and
-        // a scrolling shelf moves every tile. The paper's own hairline carries the edge.
+        // a scrolling shelf moves every tile. The card's own hairline carries the edge.
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.74f)
+                .aspectRatio(0.84f)
+                .background(brand.desk)
         ) {
             NotePagePreview(
                 note = note,
                 preview = preview,
                 firstPageImagePath = firstPageImagePath,
                 darkReader = darkReader,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 10.dp),
             )
 
             if (selected) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                 )
             }
 
             Row(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp),
+                    .padding(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 typeBadge(note.type)?.let { TileBadge(it, note.type.name.lowercase()) }
@@ -119,24 +132,27 @@ fun NoteTile(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-        Text(
-            note.title.ifBlank { "Untitled" },
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = brand.heading,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
-                relativeStamp(note.updatedAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                note.title.ifBlank { "Untitled" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = brand.heading,
+                // Two lines of room either way, so the cards of a row end level.
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (hasImages) MetaIcon(Icons.Outlined.Image, "Has images")
-            if (hasAudio) MetaIcon(Icons.Outlined.Mic, "Has a recording")
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    relativeStamp(note.updatedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (hasImages) MetaIcon(Icons.Outlined.Image, "Has images")
+                if (hasAudio) MetaIcon(Icons.Outlined.Mic, "Has a recording")
+            }
         }
     }
 }
@@ -158,39 +174,64 @@ fun NotePagePreview(
     thumbnailPx: Int = 512,
 ) {
     val brand = MaterialTheme.brand
-    Box(modifier) {
-        PaperPreview(
-            style = note.paperStyle,
-            modifier = Modifier.fillMaxSize(),
-            paperColor = if (darkReader) NightPalette.paper
-            else if (note.colorArgb != 0) Color(note.colorArgb) else brand.tile,
-            lineColor = if (darkReader) NightPalette.rule
-            else if (note.lineColorArgb != 0) Color(note.lineColorArgb) else brand.tileBorder,
-            spacingDp = note.lineSpacingDp.takeIf { it > 0 }?.toFloat() ?: 24f,
-            zoom = 0.22f,
-            corner = 12.dp,
-        )
-
-        if (!firstPageImagePath.isNullOrBlank()) {
-            // Decoded at thumbnail size: a PDF page is stored at up to 3072 px, and drawing that
-            // scaled into a 160 dp tile cost a full-resolution texture per note.
-            val context = LocalContext.current
-            Image(
-                painter = rememberAsyncImagePainter(
-                    remember(firstPageImagePath, thumbnailPx) {
-                        ImageRequest.Builder(context).data(firstPageImagePath).size(thumbnailPx).build()
-                    },
-                ),
-                contentDescription = "First page preview",
-                contentScale = ContentScale.Crop,
-                colorFilter = if (darkReader) ColorFilter.colorMatrix(ColorMatrix(NightPalette.imageMatrix)) else null,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+    val spec = remember(note.pageFormat) { PageSpec.decode(note.pageFormat) }
+    val cover = rememberCover(note, darkReader)
+    val paper = if (darkReader) NightPalette.paper else if (note.colorArgb != 0) Color(note.colorArgb) else PaperWhite
+    BoxWithConstraints(modifier.clipToBounds()) {
+        // Every note takes the same room on the shelf. The page is as wide as that room: a tall one
+        // runs off the bottom and shows how it begins; a slide sits whole on a sheet of its paper.
+        val sheet = if (note.type == NoteType.NOTEBOOK) spec.widthDp / spec.heightDp else 0.707f
+        val whole = maxWidth / sheet <= maxHeight
+        val corners = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
+        if (whole) Box(Modifier.fillMaxSize().clip(corners).background(paper))
+        Box(
+            Modifier
+                .align(if (whole) Alignment.Center else Alignment.TopCenter)
+                .wrapContentHeight(Alignment.Top, unbounded = true)
+                .fillMaxWidth()
+                .requiredHeight(maxWidth / sheet)
+                .then(if (whole) Modifier else Modifier.clip(corners)),
+        ) {
+            PaperPreview(
+                style = note.paperStyle,
+                modifier = Modifier.fillMaxSize(),
+                paperColor = paper,
+                lineColor = if (darkReader) NightPalette.rule
+                else if (note.lineColorArgb != 0) Color(note.lineColorArgb) else DefaultRuleColor.copy(alpha = 0.55f),
+                spacingDp = note.lineSpacingDp.takeIf { it > 0 }?.toFloat() ?: 24f,
+                pageWidthDp = spec.widthDp,
+                corner = if (whole) 0.dp else 6.dp,
+                border = !whole,
             )
-        } else if (preview.isNotBlank()) {
+            if (cover != null && !note.locked) {
+                val image = remember(cover) { cover.asImageBitmap() }
+                Image(image, contentDescription = "First page preview", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            } else if (!note.locked && !firstPageImagePath.isNullOrBlank()) {
+                // Until the cover is made. Decoded at thumbnail size: a PDF page is stored far larger.
+                val context = LocalContext.current
+                Image(
+                    painter = rememberAsyncImagePainter(
+                        remember(firstPageImagePath, thumbnailPx) {
+                            ImageRequest.Builder(context).data(firstPageImagePath).size(thumbnailPx).build()
+                        },
+                    ),
+                    contentDescription = "First page preview",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.TopCenter,
+                    colorFilter = if (darkReader) ColorFilter.colorMatrix(ColorMatrix(NightPalette.imageMatrix)) else null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        if (note.locked) {
+            Icon(Icons.Outlined.Lock, "Locked note", Modifier.align(Alignment.Center).size(24.dp),
+                tint = if (paper.luminance() > 0.5f) Color(0xFF4A4A57) else Color(0xFFDAD7E6))
+        } else if (cover == null && firstPageImagePath.isNullOrBlank() && preview.isNotBlank()) {
             Text(
                 preview,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp, lineHeight = 11.sp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                color = (if (paper.luminance() > 0.5f) Color(0xFF1B1B1F) else Color(0xFFECEAF4)).copy(alpha = 0.8f),
                 maxLines = 14,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(10.dp),

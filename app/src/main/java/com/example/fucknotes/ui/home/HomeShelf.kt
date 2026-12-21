@@ -106,9 +106,9 @@ fun HomeShelf(
                 LaunchedEffect(state.notes) { reorder.settle(state.notes.map { it.id }) }
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(156.dp),
+                    columns = GridCells.Adaptive(138.dp),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 104.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(ordered, key = { it.id }) { note ->

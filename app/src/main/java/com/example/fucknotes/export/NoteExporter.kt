@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.example.fucknotes.media.ImageParts
+import kotlinx.coroutines.async
 import android.graphics.Canvas
 import com.example.fucknotes.ui.editor.ink.forDarkReader
 import com.example.fucknotes.ui.editor.ink.NightPalette
@@ -32,6 +34,7 @@ import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.data.model.PaperStyle
 import com.example.fucknotes.data.repo.NotesRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -85,18 +88,30 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         const val DOT_ALPHA = 200
     }
 
+    private val scanWorkers = Dispatchers.Default.limitedParallelism(4)
+
     suspend fun export(
         note: NoteEntity,
         format: ExportFormat,
         darkStyle: Boolean = false,
         /** PDF only: attach the note's own data so the file opens back into an editable note. */
         editable: Boolean = false,
+        onProgress: (String) -> Unit = {},
     ): File =
         withContext(Dispatchers.IO) {
             val attachments = attachmentsOf(note.id)
             when (format) {
-                ExportFormat.PDF -> exportPdf(mapOf(note.id to attachments), listOf(note)) { darkStyle }.also { file ->
-                    if (editable) editableNotes.embedInto(file, note, attachments)
+                ExportFormat.PDF -> exportPdf(mapOf(note.id to attachments), listOf(note), onProgress) { darkStyle }.also { file ->
+                    try {
+                        if (editable) {
+                            onProgress("Exporting editable note data…")
+                            editableNotes.embedInto(file, note, attachments)
+                        }
+                        coroutineContext.ensureActive()
+                    } catch (error: Throwable) {
+                        file.delete()
+                        throw error
+                    }
                 }
                 ExportFormat.IMAGE -> exportImage(note, attachments, darkStyle)
                 ExportFormat.TEXT -> exportText(listOf(note), markdown = false)
@@ -112,12 +127,13 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
      * Bulk export: every note goes into one document, each in its own mode — [dark] says which
      * notes are in dark mode and come out with black pages.
      */
-    suspend fun exportAll(notes: List<NoteEntity>, format: ExportFormat, dark: (NoteEntity) -> Boolean = { false }): File =
+    suspend fun exportAll(notes: List<NoteEntity>, format: ExportFormat, onProgress: (String) -> Unit = {},
+        dark: (NoteEntity) -> Boolean = { false }): File =
         withContext(Dispatchers.IO) {
             require(notes.isNotEmpty()) { "There are no notes to export" }
             val attachments = notes.associate { it.id to attachmentsOf(it.id) }
             when (format) {
-                ExportFormat.PDF -> exportPdf(attachments, notes, dark)
+                ExportFormat.PDF -> exportPdf(attachments, notes, onProgress, darkFor = dark)
                 ExportFormat.IMAGE -> exportImage(notes.first(), attachmentsOf(notes.first().id), dark(notes.first()))
                 ExportFormat.TEXT -> exportText(notes, markdown = false)
                 ExportFormat.MARKDOWN -> exportText(notes, markdown = true)
@@ -175,15 +191,23 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
 
     // ---- pdf ---------------------------------------------------------------
 
-    private fun exportPdf(
+    private suspend fun exportPdf(
         attachmentsByNote: Map<Long, List<AttachmentEntity>>,
         notes: List<NoteEntity>,
+        onProgress: (String) -> Unit,
+        direct: Boolean = true,
         darkFor: (NoteEntity) -> Boolean,
     ): File {
         val document = PdfDocument()
+        val work = File(context.cacheDir, "export-${java.util.UUID.randomUUID()}")
+        val underlays = HashMap<Int, EditablePdf.Underlay>()
         try {
             var pageNumber = 1
-            notes.forEach { note ->
+            val job = kotlinx.coroutines.currentCoroutineContext()
+            notes.forEachIndexed { noteIndex, note ->
+                job.ensureActive()
+                val prefix = if (notes.size > 1) "Exporting note ${noteIndex + 1} of ${notes.size}" else "Exporting PDF"
+                onProgress("$prefix…")
                 val ownAttachments = attachmentsByNote[note.id].orEmpty()
                 val dark = darkFor(note)
 
@@ -194,31 +218,54 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                     val spec = PageSpec.decode(note.pageFormat)
                     val sheetWidth = kotlin.math.ceil(spec.widthDp).toInt()
                     val sheetHeight = kotlin.math.ceil(spec.heightDp).toInt()
-                    repeat(notebookPageCount(note)) { index ->
+                    val count = notebookPageCount(note)
+                    val images = ownAttachments.groupBy { it.pageIndex }
+                    val ink = List(count) { mutableListOf<InkStroke>() }
+                    for (stroke in strokes) {
+                        val bounds = stroke.stroke.shape.computeBoundingBox() ?: continue
+                        val first = NotebookLayout.pageIndexAt(bounds.yMin, spec).coerceAtLeast(0)
+                        val last = NotebookLayout.pageIndexAt(bounds.yMax, spec).coerceAtMost(count - 1)
+                        for (sheet in first..last) ink[sheet].add(stroke)
+                    }
+                    // Page scans are made ready side by side while the pages are drawn in order.
+                    val scans = kotlinx.coroutines.CoroutineScope(job + scanWorkers)
+                    val ready = if (!direct) emptyMap() else (0 until count).mapNotNull { index ->
+                        images[index].orEmpty().firstOrNull()
+                            // A few lossless pages cost little to draw, and keep their exact colours.
+                            ?.takeIf { it.covers(spec) && (count > 4 || !it.path.endsWith(".png")) }?.let { image ->
+                            index to scans.async { runCatching { underlayOf(image, dark, spec, File(work, "${note.id}-$index.jpg")) }.getOrNull() }
+                        }
+                    }.toMap()
+                    repeat(count) { index ->
+                        job.ensureActive()
+                        val under = ready[index]?.await()
+                        if (under != null) underlays[pageNumber - 1] = under
+                        onProgress("$prefix · page ${index + 1} of $count…")
                         val info = PdfDocument.PageInfo.Builder(sheetWidth, sheetHeight, pageNumber++).create()
                         val page = document.startPage(info)
                         try {
                             drawNotebookPage(
                                 page.canvas,
                                 note,
-                                strokes,
+                                ink[index],
                                 index,
                                 dark,
                                 spec,
                                 sheetWidth,
                                 sheetHeight,
-                                ownAttachments,
+                                images[index].orEmpty(),
+                                underlaid = under != null,
                             )
                         } finally { document.finishPage(page) }
                     }
                     pageNumber = drawAttachmentPages(document, note, ownAttachments, dark, pageNumber)
-                    return@forEach
+                    return@forEachIndexed
                 }
 
                 if (note.type == NoteType.TEXT || note.type == NoteType.CHECKLIST) {
                     pageNumber = drawTextNotePages(document, note, dark, pageNumber)
                     pageNumber = drawAttachmentPages(document, note, ownAttachments, dark, pageNumber)
-                    return@forEach
+                    return@forEachIndexed
                 }
 
                 val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber++).create()
@@ -229,9 +276,77 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 pageNumber = drawAttachmentPages(document, note, ownAttachments, dark, pageNumber)
             }
             val file = outFile(notes.first(), "pdf", notes.fileBaseName())
-            file.outputStream().use { document.writeTo(it) }
-            return file
-        } finally { document.close() }
+            try {
+                job.ensureActive()
+                onProgress("Exporting PDF · writing file…")
+                file.outputStream().buffered(65536).use { document.writeTo(it) }
+                job.ensureActive()
+                try {
+                    EditablePdf.underlay(file, underlays)
+                } catch (unsupported: EditablePdf.UnsupportedPdfException) {
+                    // This Android writes its PDFs differently: draw the pictures the long way.
+                    file.delete()
+                    return exportPdf(attachmentsByNote, notes, onProgress, direct = false, darkFor)
+                }
+                return file
+            } catch (error: Throwable) {
+                file.delete()
+                throw error
+            }
+        } finally {
+            document.close()
+            work.deleteRecursively()
+        }
+    }
+
+    /** An imported page fills its sheet: nothing of the paper beneath it can be seen. */
+    private fun AttachmentEntity.covers(spec: PageSpec) = type == AttachmentType.IMAGE && pageX <= 0.5f && pageY <= 0.5f &&
+        pageX + pageWidth >= spec.widthDp - 0.5f && pageY + pageHeight >= spec.heightDp - 0.5f
+
+    /** The page image as a JPEG: the stored file itself when it is one, otherwise encoded once. */
+    private fun underlayOf(image: AttachmentEntity, dark: Boolean, spec: PageSpec, target: File): EditablePdf.Underlay? {
+        val stored = File(image.path)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(stored.path, bounds)
+        var width = bounds.outWidth
+        var height = bounds.outHeight
+        var source = stored
+        if (dark || bounds.outMimeType != "image/jpeg" || maxOf(width, height) > ImageParts.MAX_EDGE || !isColourJpeg(stored)) {
+            val bitmap = MediaStore.decodeImage(stored, ImageParts.MAX_EDGE)
+            try {
+                val page = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                try {
+                    // What shows through a picture is the paper, white by day and black by night.
+                    page.eraseColor(Color.WHITE)
+                    Canvas(page).drawBitmap(bitmap, 0f, 0f, imagePaint(dark))
+                    target.parentFile?.mkdirs()
+                    target.outputStream().buffered().use { page.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                    width = page.width
+                    height = page.height
+                    source = target
+                } finally { page.recycle() }
+            } finally { bitmap.recycle() }
+        }
+        return EditablePdf.Underlay(width, height, image.pageX, image.pageY, image.pageWidth, image.pageHeight,
+            kotlin.math.ceil(spec.heightDp)) { source.readBytes() }
+    }
+
+    /** Three components and no rotation left to the reader: only such a file can go in as it is. */
+    private fun isColourJpeg(file: File): Boolean = file.inputStream().buffered().use { input ->
+        if (input.read() != 0xFF || input.read() != 0xD8) return false
+        while (true) {
+            if (input.read() != 0xFF) return false
+            val marker = input.read()
+            val length = (input.read() shl 8) or input.read()
+            if (marker == 0xE1 || length < 2) return false // EXIF may carry a rotation.
+            if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                repeat(5) { input.read() }
+                return input.read() == 3
+            }
+            var left = (length - 2).toLong()
+            while (left > 0) { val skipped = input.skip(left); if (skipped <= 0) return false; left -= skipped }
+        }
+        @Suppress("UNREACHABLE_CODE") false
     }
 
     /** Writes every line of a text/checklist note, carrying overflow onto additional PDF pages. */
@@ -405,6 +520,8 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         sheetWidth: Int,
         sheetHeight: Int,
         attachments: List<AttachmentEntity> = emptyList(),
+        /** The first picture covers the sheet and is put under it later, so neither is drawn here. */
+        underlaid: Boolean = false,
     ) {
         // A dark export is the page as dark mode shows it: the night slate, night rules, every
         // image through the night matrix and every stroke in its night colour. Drawing the stored
@@ -419,16 +536,16 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
             note.lineColorArgb != 0 -> note.lineColorArgb
             else -> Color.parseColor("#E4E4EA")
         }
-        canvas.drawColor(background)
+        if (!underlaid) canvas.drawColor(background)
 
         val scale = sheetWidth / spec.widthDp
         val pageTop = NotebookLayout.topOf(pageIndex, spec)
 
-        drawNotebookPaper(canvas, note, faint, scale, sheetWidth, sheetHeight)
+        if (!underlaid) drawNotebookPaper(canvas, note, faint, scale, sheetWidth, sheetHeight)
 
         canvas.save()
         canvas.scale(scale, scale)
-        attachments.filter { it.pageIndex == pageIndex }.forEach { image ->
+        attachments.filter { it.pageIndex == pageIndex }.drop(if (underlaid) 1 else 0).forEach { image ->
             val bitmap = MediaStore.decodeImage(File(image.path))
             try {
                 canvas.drawBitmap(bitmap, null, android.graphics.RectF(image.pageX, image.pageY,
@@ -475,15 +592,16 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         }
         val dot = Paint(paint).apply { this.style = Paint.Style.FILL; alpha = DOT_ALPHA }
         val spacingDp = note.lineSpacingDp.takeIf { it > 0 }?.toFloat() ?: DEFAULT_RULE_SPACING_DP
-        val step = spacingDp * scale
+        val step = com.example.fucknotes.data.ink.paperPitch(style, spacingDp, sheetWidth / scale) * scale
+        val start = com.example.fucknotes.data.ink.paperStart(style, step)
         if (step < 2f) return
-        var y = step
+        var y = start
         while (y < sheetHeight) {
             if (style == PaperStyle.LINED || style == PaperStyle.GRID) {
                 canvas.drawLine(0f, y, sheetWidth.toFloat(), y, paint)
             }
             if (style == PaperStyle.DOTTED) {
-                var x = step
+                var x = start
                 while (x < sheetWidth) {
                     canvas.drawCircle(x, y, DOT_RADIUS_PT * scale, dot)
                     x += step

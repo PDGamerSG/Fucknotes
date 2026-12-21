@@ -9,21 +9,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.ViewAgenda
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.common.AppMenu
+import com.example.fucknotes.ui.common.AppMenuItem
+import com.example.fucknotes.ui.common.AppMenuLabel
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,10 +46,13 @@ enum class CreateAction(val label: String) {
     NEW_NOTEBOOK("New notebook"),
     NEW_CANVAS("New canvas"),
     IMPORT_PDF("Import PDF"),
+    IMPORT_DOCX("Import Word (.docx)"),
     IMPORT_SLIDES("Import PowerPoint"),
+    IMPORT_IMAGE("Image note"),
     ;
 
     companion object {
+        const val MIME_DOCX = com.example.fucknotes.media.DocumentType.MIME_DOCX
         const val MIME_PDF = com.example.fucknotes.media.DocumentType.MIME_PDF
         const val MIME_PPTX = com.example.fucknotes.media.DocumentType.MIME_PPTX
         const val MIME_PPT = com.example.fucknotes.media.DocumentType.MIME_PPT
@@ -119,21 +126,20 @@ fun SheetTopBar(
 /** The create menu, in the order the work usually starts: write, then organise, then bring in. */
 @Composable
 fun CreateMenu(expanded: Boolean, onDismiss: () -> Unit, onPick: (CreateAction) -> Unit) {
-    DropdownMenu(expanded, onDismissRequest = onDismiss, modifier = Modifier.width(240.dp)) {
+    AppMenu(expanded, onDismissRequest = onDismiss, modifier = Modifier.width(208.dp),
+        // Opens upwards from the plus, with a gap between them.
+        offset = androidx.compose.ui.unit.DpOffset(0.dp, (-12).dp)) {
         CreateAction.entries.forEach { action ->
-            DropdownMenuItem(
-                text = { Text(action.label) },
-                trailingIcon = {
-                    Icon(
-                        when (action) {
-                            CreateAction.NEW_NOTEBOOK -> Icons.Outlined.MenuBook
-                            CreateAction.NEW_CANVAS -> Icons.Outlined.Brush
-                            CreateAction.IMPORT_PDF -> Icons.Outlined.PictureAsPdf
-                            CreateAction.IMPORT_SLIDES -> Icons.Outlined.Slideshow
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+            if (action == CreateAction.IMPORT_PDF) AppMenuLabel("Import")
+            AppMenuItem(
+                action.label,
+                when (action) {
+                    CreateAction.NEW_NOTEBOOK -> Icons.Outlined.MenuBook
+                    CreateAction.NEW_CANVAS -> Icons.Outlined.Brush
+                    CreateAction.IMPORT_PDF -> Icons.Outlined.PictureAsPdf
+                    CreateAction.IMPORT_DOCX -> Icons.Outlined.Description
+                    CreateAction.IMPORT_SLIDES -> Icons.Outlined.Slideshow
+                    CreateAction.IMPORT_IMAGE -> Icons.Outlined.Image
                 },
                 onClick = { onPick(action) },
             )
@@ -157,7 +163,7 @@ private fun SortMenu(
         SortOrder.TITLE_ASC to "Title A–Z",
         SortOrder.TITLE_DESC to "Title Z–A",
     )
-    DropdownMenu(expanded, onDismissRequest = onDismiss) {
+    AppMenu(expanded, onDismissRequest = onDismiss) {
         labels.forEach { (order, label) ->
             DropdownMenuItem(
                 text = { Text(label) },
@@ -171,5 +177,5 @@ private fun SortMenu(
 /** The note type a create action starts, or null for a picker. */
 fun CreateAction.noteType(): NoteType? = when (this) {
     CreateAction.NEW_CANVAS -> NoteType.DRAWING
-    CreateAction.NEW_NOTEBOOK, CreateAction.IMPORT_PDF, CreateAction.IMPORT_SLIDES -> null
+    CreateAction.NEW_NOTEBOOK, CreateAction.IMPORT_PDF, CreateAction.IMPORT_SLIDES, CreateAction.IMPORT_DOCX, CreateAction.IMPORT_IMAGE -> null
 }

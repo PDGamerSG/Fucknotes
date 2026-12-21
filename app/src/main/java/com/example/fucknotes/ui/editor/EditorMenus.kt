@@ -3,6 +3,8 @@ package com.example.fucknotes.ui.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -13,12 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Tune
@@ -28,17 +31,25 @@ import androidx.compose.material.icons.outlined.HighlightAlt
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.fucknotes.ui.common.AppMenu
+import com.example.fucknotes.ui.common.AppMenuItem
+import com.example.fucknotes.ui.common.AppMenuLabel
+import com.example.fucknotes.ui.editor.ink.InkIcons
+import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
@@ -48,8 +59,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.fucknotes.export.ExportFormat
+import com.example.fucknotes.data.model.ToolbarPosition
 import com.example.fucknotes.ui.common.ImmersiveDialogWindow
 import com.example.fucknotes.ui.editor.ink.ToolbarLayout
 import com.example.fucknotes.ui.editor.ink.ToolbarTool
@@ -68,101 +81,86 @@ fun EditorOverflowMenu(
     onExportPdf: () -> Unit,
     onShareText: () -> Unit,
     onDuplicate: () -> Unit,
+    onSplit: () -> Unit = {},
     onDelete: () -> Unit,
     darkReader: Boolean = false,
     onToggleDarkReader: () -> Unit = {},
-    onRename: () -> Unit = {},
     onHighlighter: (() -> Unit)? = null,
     /** Ink notes only: choose what the pen bar carries. */
     onToolbarItems: (() -> Unit)? = null,
+    onToolbarPosition: (() -> Unit)? = null,
+    onInsertImagePage: (() -> Unit)? = null,
+    lockReadingMode: Boolean = true,
+    onToggleReadingLock: (() -> Unit)? = null,
+    onYouTube: (() -> Unit)? = null,
 ) {
-    DropdownMenu(expanded, onDismissRequest = onDismiss) {
+    AppMenu(expanded, onDismissRequest = onDismiss, modifier = Modifier.width(224.dp)) {
         // Night colours for every page, image and stroke; the same switch as in Settings, here
         // because it is reached for at night, in the middle of reading.
-        DropdownMenuItem(
-            text = { Text("Dark mode") },
-            leadingIcon = { Icon(if (darkReader) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, null) },
-            trailingIcon = { Switch(checked = darkReader, onCheckedChange = { onToggleDarkReader() }) },
-            onClick = onToggleDarkReader,
-        )
-        HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text("Rename") },
-            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
-            onClick = onRename,
-        )
-        DropdownMenuItem(
-            text = { Text("Paper") },
-            leadingIcon = { Icon(Icons.Outlined.FormatPaint, null) },
-            onClick = onPaper,
-        )
-        onToolbarItems?.let { action ->
-            DropdownMenuItem(
-                text = { Text("Toolbar items") },
-                leadingIcon = { Icon(Icons.Outlined.Tune, null) },
-                onClick = action,
-            )
+        AppMenuItem("Dark mode", if (darkReader) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, onToggleDarkReader) {
+            Switch(checked = darkReader, onCheckedChange = { onToggleDarkReader() }, modifier = Modifier.requiredSize(52.dp, 32.dp).scale(0.62f))
         }
-        onHighlighter?.let { action ->
-            DropdownMenuItem(
-                text = { Text("Quick highlighter") },
-                leadingIcon = { Icon(Icons.Outlined.Brush, null) },
-                onClick = action,
-            )
+        onToggleReadingLock?.let { action ->
+            AppMenuItem("Reading lock", InkIcons.Lock, action) {
+                Switch(checked = lockReadingMode, onCheckedChange = { action() }, modifier = Modifier.requiredSize(52.dp, 32.dp).scale(0.62f))
+            }
         }
-        DropdownMenuItem(
-            text = { Text("Note colour") },
-            leadingIcon = { Icon(Icons.Outlined.Palette, null) },
-            onClick = onColor,
-        )
-        DropdownMenuItem(
-            text = { Text("Tags") },
-            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, null) },
-            onClick = onTags,
-        )
-        DropdownMenuItem(
-            text = { Text("Import image") },
-            leadingIcon = { Icon(Icons.Outlined.Image, null) },
-            onClick = onAddImage,
-        )
-        onPageImages?.let {
-            DropdownMenuItem(
-                text = { Text("Images on this page") },
-                leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) },
-                onClick = it,
-            )
-        }
-        HorizontalDivider()
+        AppMenuItem("Split screen", Icons.AutoMirrored.Outlined.ViewSidebar, onSplit)
+        onYouTube?.let { AppMenuItem("YouTube", Icons.Outlined.SmartDisplay, it) }
 
-        // PDF gets its own row above the format picker: it is the one export a handwritten note
-        // actually wants — a notebook comes out a sheet per page, at size — and burying it behind a
-        // dialog made the common case the slowest one.
-        DropdownMenuItem(
-            text = { Text("Export as PDF") },
-            leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, null) },
-            onClick = onExportPdf,
-        )
-        DropdownMenuItem(
-            text = { Text("Export as…") },
-            leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
-            onClick = onExport,
-        )
-        DropdownMenuItem(
-            text = { Text("Share as text") },
-            leadingIcon = { Icon(Icons.Outlined.Share, null) },
-            onClick = onShareText,
-        )
-        DropdownMenuItem(
-            text = { Text("Duplicate") },
-            leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
-            onClick = onDuplicate,
-        )
-        DropdownMenuItem(
-            text = { Text("Move to trash") },
-            leadingIcon = { Icon(Icons.Outlined.Delete, null) },
-            onClick = onDelete,
-        )
+        AppMenuLabel("Insert")
+        onInsertImagePage?.let { AppMenuItem("Insert image page", InkIcons.AddPage, it) }
+        AppMenuItem("Import image", Icons.Outlined.Image, onAddImage)
+        onPageImages?.let { AppMenuItem("Images on this page", Icons.Outlined.PhotoLibrary, it) }
+
+        AppMenuLabel("Look")
+        AppMenuItem("Paper", Icons.Outlined.FormatPaint, onPaper)
+        AppMenuItem("Note colour", Icons.Outlined.Palette, onColor)
+        onToolbarItems?.let { AppMenuItem("Toolbar items", InkIcons.Tools, it) }
+        onToolbarPosition?.let { AppMenuItem("Toolbar position", Icons.Outlined.Tune, it) }
+        onHighlighter?.let { AppMenuItem("Quick highlighter", InkIcons.Highlighter, it) }
+
+        // PDF has its own row above the format picker: it is the one export a handwritten note
+        // actually wants, and burying it behind a dialog made the common case the slowest one.
+        AppMenuLabel("Note")
+        AppMenuItem("Export as PDF", Icons.Outlined.PictureAsPdf, onExportPdf)
+        AppMenuItem("Export as…", Icons.Outlined.UploadFile, onExport)
+        AppMenuItem("Share as text", Icons.Outlined.Share, onShareText)
+        AppMenuItem("Tags", Icons.AutoMirrored.Outlined.Label, onTags)
+        AppMenuItem("Duplicate", InkIcons.Copy, onDuplicate)
+        AppMenuItem("Move to trash", InkIcons.Trash, onDelete, danger = true)
     }
+}
+
+@Composable
+internal fun ToolbarPositionDialog(
+    selected: ToolbarPosition,
+    onSelect: (ToolbarPosition) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Toolbar position") },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                ToolbarPosition.entries.forEach { position ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = position == selected,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(position) },
+                        ).padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = position == selected, onClick = null)
+                        Text(position.label, Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    ImmersiveDialogWindow()
 }
 
 /** Pick a format. The pages come out the way the note is set: black in dark mode, light otherwise. */
@@ -234,11 +232,11 @@ fun ToolbarItemsDialog(
                     row(tool.key, tool.label, true) {
                         Icon(
                             when (tool) {
-                                ToolbarTool.ERASER -> com.example.fucknotes.ui.editor.ink.EraserIcon
-                                ToolbarTool.SELECT -> Icons.Outlined.HighlightAlt
-                                ToolbarTool.FINGER -> Icons.Outlined.PanTool
-                                ToolbarTool.SHAPES -> Icons.Outlined.Category
-                                ToolbarTool.RED_HIGHLIGHTER -> Icons.Outlined.Highlight
+                                ToolbarTool.ERASER -> com.example.fucknotes.ui.editor.ink.InkIcons.Eraser
+                                ToolbarTool.SELECT -> com.example.fucknotes.ui.editor.ink.InkIcons.Lasso
+                                ToolbarTool.FINGER -> com.example.fucknotes.ui.editor.ink.InkIcons.MovePage
+                                ToolbarTool.SHAPES -> com.example.fucknotes.ui.editor.ink.InkIcons.Shapes
+                                ToolbarTool.RED_HIGHLIGHTER -> com.example.fucknotes.ui.editor.ink.InkIcons.Highlighter
                             },
                             contentDescription = null,
                             tint = if (tool == ToolbarTool.RED_HIGHLIGHTER) Color(0xFFE84158)

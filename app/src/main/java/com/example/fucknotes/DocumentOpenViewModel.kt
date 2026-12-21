@@ -6,9 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.fucknotes.media.PdfImporter
-import com.example.fucknotes.media.PptxImporter
-import com.example.fucknotes.ui.home.DocumentKind
+import com.example.fucknotes.media.DocumentImporter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -39,23 +37,17 @@ class DocumentOpenViewModel(app: Application) : AndroidViewModel(app) {
             else -> null
         } ?: return
         val app = getApplication<Application>()
-        val slides = when (DocumentKind.detect(app, uri, intent.type)) {
-            DocumentKind.SLIDES -> true
-            DocumentKind.PDF -> false
-            null -> return
-        }
         if (mutable.value.progress != null) return
-        mutable.value = DocumentOpenState(progress = if (slides) "Opening presentation…" else "Opening PDF…")
+        mutable.value = DocumentOpenState(progress = "Opening document…")
         viewModelScope.launch {
             try {
-                val repo = ServiceLocator.notes(app)
-                val note = if (slides) {
-                    PptxImporter(app, repo).import(uri, null) { mutable.value = DocumentOpenState(progress = it) }
-                } else {
-                    PdfImporter(app, repo).import(uri, null) { done, total ->
-                        mutable.value = DocumentOpenState(progress = "Importing page $done of $total…")
-                    }
+                val importer = DocumentImporter(app, ServiceLocator.notes(app))
+                val kind = importer.detect(uri, intent.type)
+                if (kind == null) {
+                    consumed()
+                    return@launch
                 }
+                val note = importer.import(uri, kind, null) { mutable.value = DocumentOpenState(progress = it) }
                 mutable.value = DocumentOpenState(noteId = note)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error

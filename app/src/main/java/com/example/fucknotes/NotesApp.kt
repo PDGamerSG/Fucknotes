@@ -30,7 +30,9 @@ object ServiceLocator {
     private val persistence = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun notes(context: Context): NotesRepository = repo ?: synchronized(this) {
-        repo ?: NotesRepository(AppDatabase.get(context)).also { repo = it }
+        repo ?: NotesRepository(AppDatabase.get(context)) { gone ->
+            com.example.fucknotes.ui.editor.ink.PageInkStore.forget(context.applicationContext, gone)
+        }.also { repo = it }
     }
 
     fun settings(context: Context): SettingsRepository = settings ?: synchronized(this) {

@@ -1,6 +1,17 @@
 package com.example.fucknotes.ui.editor.ink
 
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.splineBasedDecay
+import androidx.compose.ui.unit.Density
+import kotlin.math.abs
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,48 +82,75 @@ class InkCamera(density: Float) {
         private set
 
     private var columnHeightDp = 0f
+    private var topInsetPx = 0f
 
     /** A notebook opens with its page fitted to the window; after that the user's zoom stands. */
     private var fittedColumn = false
 
-    private data class Position(val zoom: Float, val centreX: Float, val centreY: Float)
+    /** [fitted]: the page filled its window, so it should fill the next one too, whatever its size. */
+    internal data class Position(
+        val zoom: Float, val centreX: Float, val centreY: Float, val fitted: Boolean = false,
+    )
     private var pendingPosition: Position? = null
 
-    private fun position(): Position? = pendingPosition ?: if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
+    internal fun restore(position: Position) {
+        if (position.zoom !in MIN_ZOOM..MAX_ZOOM || !position.centreX.isFinite() || !position.centreY.isFinite()) return
+        zoom = position.zoom
+        pendingPosition = position
+    }
+
+    internal fun position(): Position? = pendingPosition ?: if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
         val centre = screenToWorld(Offset(viewportWidthPx / 2f, viewportHeightPx / 2f))
-        Position(zoom, centre.x, centre.y)
+        Position(zoom, centre.x, centre.y, columnWidthDp > 0f && kotlin.math.abs(columnWidthDp * scale - viewportWidthPx) < 2f)
     } else null
 
     /** Combined world-unit to screen-pixel factor. */
     val scale: Float get() = density * zoom
 
     /** Told by the surface on every layout; re-clamps in case the window or the mode changed. */
-    fun configure(columnWidthDp: Float, viewportWidthPx: Float, viewportHeightPx: Float, columnHeightDp: Float = 0f) {
+    fun configure(columnWidthDp: Float, viewportWidthPx: Float, viewportHeightPx: Float, columnHeightDp: Float = 0f, topInsetPx: Float = 0f, pageStrideDp: Float = 0f) {
         // A restored camera waits for real bounds; a transient zero-size layout must not consume
         // its saved position or mark the initial page-width fit as complete.
         if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return
         val resized = this.viewportWidthPx != viewportWidthPx || this.viewportHeightPx != viewportHeightPx
         val changed = this.columnWidthDp != columnWidthDp ||
-            resized || this.columnHeightDp != columnHeightDp || pendingPosition != null
+            resized || this.topInsetPx != topInsetPx || this.columnHeightDp != columnHeightDp || pendingPosition != null
         if (!changed) return
+        pullTo(0f)
+        val opening = !fittedColumn
         val anchor = pendingPosition ?: if (resized) position() else null
         this.columnWidthDp = columnWidthDp
         this.viewportWidthPx = viewportWidthPx
         this.viewportHeightPx = viewportHeightPx
         this.columnHeightDp = columnHeightDp
+        this.topInsetPx = topInsetPx
         if (columnWidthDp <= 0f) {
             fittedColumn = false
         } else if (!fittedColumn) {
-            if (anchor == null) fitColumnWidth()
+            if (anchor == null) { fitColumnWidth(); panY = topInsetPx }
             fittedColumn = true
         }
         if (anchor != null) {
             zoom = anchor.zoom
+            if (anchor.fitted) fitColumnWidth()
             panX = viewportWidthPx / 2f - anchor.centreX * scale
             panY = viewportHeightPx / 2f - anchor.centreY * scale
             pendingPosition = null
+            if (opening) clearBars(pageStrideDp)
         }
         clampToColumn()
+    }
+
+    /**
+     * A note opens with the top of its page in the clear. Scrolling may take a page under the
+     * bars; coming back to one that was left with its first lines behind them should not.
+     */
+    private fun clearBars(pageStrideDp: Float) {
+        if (columnWidthDp <= 0f || topInsetPx <= 0f) return
+        val stride = pageStrideDp * scale
+        val page = if (stride > 0f) kotlin.math.floor((topInsetPx - panY) / stride).coerceAtLeast(0f) else 0f
+        val top = panY + page * stride
+        if (top > topInsetPx - 2f * topInsetPx && top < topInsetPx) panY += topInsetPx - top
     }
 
     /** Sets the zoom so a page fills the window's width, the way a notebook is meant to be read. */
@@ -123,6 +161,8 @@ class InkCamera(density: Float) {
 
     /** Applies a pinch: [factor] around [centroid], plus a drag of [panDelta]. All in pixels. */
     fun transformBy(factor: Float, centroid: Offset, panDelta: Offset) {
+        if (factor == 1f) { dragBy(panDelta); return }
+        pullTo(0f)
         val target = (zoom * factor).coerceIn(MIN_ZOOM, MAX_ZOOM)
         // Recompute the effective factor after clamping so the centroid stays put at the limits.
         val applied = target / zoom
@@ -130,6 +170,85 @@ class InkCamera(density: Float) {
         panY = centroid.y - (centroid.y - panY) * applied + panDelta.y
         zoom = target
         clampToColumn()
+    }
+
+    private var momentum: Job? = null
+
+    internal fun stopFling() {
+        momentum?.cancel()
+        momentum = null
+    }
+
+    /** The hand is gone without a flick: anything pulled past the end springs back. */
+    internal val pulled: Boolean get() = over != 0f
+
+    /** How far the finger has pulled past the first or last page; [stretch] is what is shown of it. */
+    private var over = 0f
+    private val stretch: Float get() = rubber(over, viewportHeightPx)
+
+    private fun pullTo(value: Float) {
+        val base = panY - stretch
+        over = value
+        panY = base + stretch
+    }
+
+    /** A drag by hand: at either end of the notebook the page gives, more and more reluctantly. */
+    internal fun dragBy(delta: Offset) {
+        if (columnWidthDp <= 0f) { panBy(delta); return }
+        var dy = delta.y
+        if (over != 0f) {
+            val next = over + dy
+            if (next * over > 0f) { pullTo(next); panBy(Offset(delta.x, 0f)); return }
+            pullTo(0f)
+            dy = next
+        }
+        val before = panY
+        panBy(Offset(delta.x, dy))
+        val left = dy - (panY - before)
+        if (abs(left) > 0.01f) pullTo(left)
+    }
+
+    /**
+     * Lets the page go with the speed the hand gave it. The curve is the one every Android list
+     * uses, so a flick carries as far here as anywhere else on the tablet, and a flick that
+     * reaches the end of the notebook spends what is left of it against the edge.
+     */
+    internal fun fling(scope: CoroutineScope, velocity: Offset) {
+        momentum?.cancel()
+        momentum = null
+        if (columnWidthDp <= 0f) return
+        if (over != 0f) { momentum = scope.launch(RealTime) { settle(0f) }; return }
+        val slow = MIN_FLING_DP * density
+        if (abs(velocity.y) < slow && abs(velocity.x) < slow) return
+        val decay = splineBasedDecay<Float>(Density(density))
+        momentum = scope.launch(RealTime) {
+            if (abs(velocity.x) >= slow) launch {
+                var previous = 0f
+                AnimationState(0f, velocity.x).animateDecay(decay) {
+                    val before = panX
+                    panBy(Offset(value - previous, 0f))
+                    if (before == panX && value != previous) cancelAnimation()
+                    previous = value
+                }
+            }
+            if (abs(velocity.y) >= slow) {
+                var previous = 0f
+                var edge = 0f
+                AnimationState(0f, velocity.y.coerceIn(-MAX_FLING_DP * density, MAX_FLING_DP * density)).animateDecay(decay) {
+                    val before = panY
+                    val step = value - previous
+                    panBy(Offset(0f, step))
+                    if (abs(step - (panY - before)) > 0.5f) { edge = this.velocity; cancelAnimation() }
+                    previous = value
+                }
+                if (edge != 0f) settle(edge)
+            }
+        }
+    }
+
+    private suspend fun settle(velocity: Float) {
+        AnimationState(over, velocity).animateTo(0f, spring(Spring.DampingRatioNoBouncy, 170f)) { pullTo(value) }
+        pullTo(0f)
     }
 
     /** Single-finger / two-finger drag with no scaling. */
@@ -162,18 +281,22 @@ class InkCamera(density: Float) {
 
     /** Puts the top of [index] just below the top of the window. */
     fun goToPage(index: Int, spec: PageSpec) {
+        stopFling()
+        pullTo(0f)
         val target = index.coerceAtLeast(0)
         // Page controls may append immediately before the layout reports its new height.
         columnHeightDp = maxOf(columnHeightDp, NotebookLayout.topOf(target, spec) + spec.heightDp)
-        panY = -NotebookLayout.topOf(target, spec) * scale
+        panY = topInsetPx - NotebookLayout.topOf(target, spec) * scale
         clampToColumn()
     }
 
     fun reset() {
+        stopFling()
+        pullTo(0f)
         pendingPosition = null
         zoom = 1f
         panX = 0f
-        panY = 0f
+        panY = topInsetPx
         // In a notebook "reset" means back to a full page, not back to 100%.
         fitColumnWidth()
         clampToColumn()
@@ -195,8 +318,8 @@ class InkCamera(density: Float) {
             panX.coerceIn(viewportWidthPx - columnPx, 0f)
         }
         panY = if (columnHeightDp > 0f) {
-            panY.coerceIn(minOf(0f, viewportHeightPx - columnHeightDp * scale), 0f)
-        } else panY.coerceAtMost(0f)
+            panY.coerceIn(minOf(topInsetPx, viewportHeightPx - columnHeightDp * scale), topInsetPx)
+        } else panY.coerceAtMost(topInsetPx)
     }
 
     /** Screen pixels to world units — what Ink calls `pointerEventToWorldTransform`. */
@@ -226,6 +349,15 @@ class InkCamera(density: Float) {
     companion object {
         const val MIN_ZOOM = 0.25f
         const val MAX_ZOOM = 8f
+        private const val MIN_FLING_DP = 50f
+        private const val MAX_FLING_DP = 12_000f
+
+        /** Resistance that grows with the pull and never shows more than half of [extent]. */
+        internal fun rubber(pull: Float, extent: Float): Float {
+            if (pull == 0f || extent <= 0f) return 0f
+            val limit = extent * 0.5f
+            return (1f - 1f / (abs(pull) * 0.5f / limit + 1f)) * limit * if (pull > 0f) 1f else -1f
+        }
 
         /** Save world coordinates rather than pixels so a new window size or density keeps place. */
         fun saver(density: Float): Saver<InkCamera, Any> = listSaver(
@@ -234,12 +366,19 @@ class InkCamera(density: Float) {
             },
             restore = { values ->
                 InkCamera(density).apply {
-                    zoom = values[0]
-                    pendingPosition = Position(values[0], values[1], values[2])
+                    if (values.size == 3) restore(Position(values[0], values[1], values[2]))
                 }
             },
         )
     }
+}
+
+/**
+ * Scrolling is not decoration. With "Animator duration scale" off, Android's own lists still glide,
+ * while a Compose animation jumps straight to its end — the page would leap at every flick.
+ */
+private object RealTime : androidx.compose.ui.MotionDurationScale {
+    override val scaleFactor: Float get() = 1f
 }
 
 data class WorldRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {

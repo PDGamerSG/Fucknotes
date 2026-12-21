@@ -8,6 +8,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileDownload
@@ -15,7 +18,6 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Merge
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -23,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import com.example.fucknotes.ui.common.AppMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +54,9 @@ fun SelectionBar(
     onMerge: () -> Unit,
     onDelete: () -> Unit,
     onSelectAll: () -> Unit,
+    locked: Boolean,
+    onRename: () -> Unit,
+    onToggleLock: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     TopAppBar(
@@ -74,7 +80,19 @@ fun SelectionBar(
                 IconButton(onClick = { more = true }) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
                 }
-                DropdownMenu(more, onDismissRequest = { more = false }) {
+                AppMenu(more, onDismissRequest = { more = false }) {
+                    if (count == 1) {
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                            onClick = { more = false; onRename() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (locked) "Remove note lock" else "Lock note") },
+                            leadingIcon = { Icon(if (locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, null) },
+                            onClick = { more = false; onToggleLock() },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Select all") },
                         leadingIcon = { Icon(Icons.Filled.Check, null) },

@@ -10,6 +10,7 @@ import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkStroke
+import com.example.fucknotes.data.ink.NotebookPageEdit
 import com.example.fucknotes.data.ink.PageSpec
 import com.example.fucknotes.data.model.ChecklistItem
 import com.example.fucknotes.data.model.NoteType
@@ -29,7 +30,11 @@ private suspend fun <R> AppDatabase.writeTransaction(block: suspend () -> R): R 
     useWriterConnection { connection -> connection.immediateTransaction { block() } }
 
 /** Single funnel for every read and write the UI performs. */
-class NotesRepository(private val db: AppDatabase) {
+class NotesRepository(
+    private val db: AppDatabase,
+    /** Told when notes are gone for good, so what was derived from them can go too. */
+    private val onDeleted: (List<Long>) -> Unit = {},
+) {
 
     private val notes = db.noteDao()
     private val folders = db.folderDao()
@@ -42,6 +47,18 @@ class NotesRepository(private val db: AppDatabase) {
 
     fun observeNotes(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
         notes.observeNotes(archived, inFolderView, folderId, sort.name)
+
+    /** Display only. Always fetch full notes by id before exporting or editing. */
+    fun observeShelf(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
+        notes.observeNotes(archived, inFolderView, folderId, sort.name, includeInk = false)
+
+    suspend fun tabTitle(id: Long) = notes.tabTitle(id)
+
+    fun observeLocked(id: Long) = notes.observeLocked(id)
+
+    suspend fun hasLockedNotes() = notes.hasLockedNotes()
+
+    suspend fun rename(id: Long, title: String) = notes.rename(id, title, System.currentTimeMillis())
 
     fun observeNote(id: Long): Flow<NoteEntity?> = notes.observeNote(id)
 
@@ -86,7 +103,7 @@ class NotesRepository(private val db: AppDatabase) {
         db.writeTransaction {
             val id = notes.insert(note.copy(id = 0))
             images.forEach { attachments.insert(it.copy(id = 0, noteId = id)) }
-            tagNames.forEach { addTagToNote(id, it) }
+            tagNames.forEach { linkTag(id, it) }
             id
         }
 
@@ -104,7 +121,7 @@ class NotesRepository(private val db: AppDatabase) {
             images.forEach { attachments.insert(it.copy(id = 0, noteId = note.id)) }
             val current = tags.observeTagsForNote(note.id).first()
             tagNames.filter { name -> current.none { it.name.equals(name, ignoreCase = true) } }
-                .forEach { addTagToNote(note.id, it) }
+                .forEach { linkTag(note.id, it) }
         }
 
     /** Includes descendants so exporting a collection never silently omits its folders. */
@@ -163,8 +180,8 @@ class NotesRepository(private val db: AppDatabase) {
                 position = now,
                 checklistJson = if (type == NoteType.CHECKLIST) json.encodeToString(emptyList<ChecklistItem>()) else "",
                 paperStyle = paperStyle ?: when (type) {
-                    NoteType.DRAWING -> PaperStyle.DOTTED
-                    NoteType.NOTEBOOK -> PaperStyle.LINED
+                    // The same paper the New notebook sheet starts from.
+                    NoteType.DRAWING, NoteType.NOTEBOOK -> PaperStyle.DOTTED
                     else -> PaperStyle.PLAIN
                 },
                 colorArgb = paperColorArgb,
@@ -178,7 +195,11 @@ class NotesRepository(private val db: AppDatabase) {
         )
     }
 
-    suspend fun save(note: NoteEntity) = notes.update(note.copy(updatedAt = System.currentTimeMillis()))
+    // Shelf actions can finish while a departing editor is encoding its last strokes.
+    // A content save must never override the separately authenticated lock setting.
+    suspend fun save(note: NoteEntity) = db.writeTransaction {
+        notes.update(note.copy(locked = notes.isLocked(note.id), updatedAt = System.currentTimeMillis()))
+    }
 
     suspend fun trash(ids: List<Long>) = notes.moveToTrash(ids, System.currentTimeMillis())
 
@@ -187,11 +208,14 @@ class NotesRepository(private val db: AppDatabase) {
     suspend fun deleteForever(ids: List<Long>) {
         ids.forEach { removeAttachmentFiles(it) }
         notes.deleteForever(ids)
+        onDeleted(ids)
     }
 
     suspend fun emptyTrash() {
-        notes.allNotes().filter { it.deletedAt != null }.forEach { removeAttachmentFiles(it.id) }
+        val gone = notes.allNotes().filter { it.deletedAt != null }.map { it.id }
+        gone.forEach { removeAttachmentFiles(it) }
         notes.emptyTrash()
+        onDeleted(gone)
     }
 
     suspend fun purgeOldTrash(retentionDays: Int = 30) =
@@ -246,6 +270,7 @@ class NotesRepository(private val db: AppDatabase) {
         }
         val mergedId = notes.insert(
             NoteEntity(
+                locked = source.any { it.locked },
                 title = source.first().title.ifBlank { "Merged note" },
                 body = body,
                 folderId = source.first().folderId,
@@ -346,7 +371,15 @@ class NotesRepository(private val db: AppDatabase) {
 
     fun observeNotesForTag(tagId: Long): Flow<List<NoteEntity>> = tags.observeNotesForTag(tagId)
 
+    private suspend fun touch(noteId: Long) = notes.touch(noteId, System.currentTimeMillis())
+
     suspend fun addTagToNote(noteId: Long, name: String) {
+        linkTag(noteId, name)
+        touch(noteId)
+    }
+
+    /** Without marking the note edited, so a restored note keeps its own date. */
+    private suspend fun linkTag(noteId: Long, name: String) {
         val clean = name.trim().removePrefix("#")
         if (clean.isEmpty()) return
         val existing = tags.findByName(clean)
@@ -355,7 +388,10 @@ class NotesRepository(private val db: AppDatabase) {
         tags.link(NoteTagCrossRef(noteId, tagId))
     }
 
-    suspend fun removeTagFromNote(noteId: Long, tagId: Long) = tags.unlink(noteId, tagId)
+    suspend fun removeTagFromNote(noteId: Long, tagId: Long) {
+        tags.unlink(noteId, tagId)
+        touch(noteId)
+    }
 
     suspend fun deleteTag(tagId: Long) = tags.delete(tagId)
 
@@ -365,12 +401,51 @@ class NotesRepository(private val db: AppDatabase) {
 
     fun observeFirstPageImages(): Flow<List<AttachmentEntity>> = attachments.observeFirstPageImages()
 
-    suspend fun addAttachment(attachment: AttachmentEntity): Long = attachments.insert(attachment)
+    suspend fun addAttachment(attachment: AttachmentEntity): Long =
+        attachments.insert(attachment).also { touch(attachment.noteId) }
 
-    suspend fun updateAttachment(attachment: AttachmentEntity) = attachments.update(attachment)
+    suspend fun attachmentsForNote(noteId: Long): List<AttachmentEntity> = attachments.forNote(noteId)
+
+    /** Commit the ink, page count and all backgrounds together, including imported PDF pages. */
+    suspend fun editNotebookPages(
+        noteId: Long, pageCount: Int, page: PageSpec, edit: NotebookPageEdit,
+        drawingJson: String, insertedImage: AttachmentEntity?,
+    ) {
+        val count = edit.newCount(pageCount)
+        val unused = db.writeTransaction {
+            val note = checkNotNull(notes.getNote(noteId))
+            save(note.copy(
+                type = NoteType.NOTEBOOK, pageCount = count, pagesExplicitlyCreated = true,
+                pageFormat = page.encode(), drawingJson = drawingJson,
+            ))
+            val removed = mutableSetOf<String>()
+            val moved = attachments.forNote(noteId).mapNotNull { old ->
+                val next = edit.remap(old)
+                if (next == null) {
+                    attachments.delete(old.id)
+                    removed += old.path
+                }
+                next?.takeUnless { it === old }
+            }
+            if (moved.isNotEmpty()) attachments.upsertAll(moved)
+            if (insertedImage != null) {
+                require(edit is NotebookPageEdit.Insert && insertedImage.pageIndex == edit.index)
+                attachments.insert(insertedImage.copy(id = 0, noteId = noteId))
+            }
+            // Duplicated notebooks can still use the same underlying media.
+            removed.filterNot { attachments.referencesPath(it) }
+        }
+        unused.forEach { path -> runCatching { File(path).delete() } }
+    }
+
+    suspend fun updateAttachment(attachment: AttachmentEntity) {
+        attachments.update(attachment)
+        touch(attachment.noteId)
+    }
 
     suspend fun deleteAttachment(attachment: AttachmentEntity) {
         attachments.delete(attachment.id)
+        touch(attachment.noteId)
         if (attachments.allAttachments().none { it.path == attachment.path }) {
             runCatching { java.io.File(attachment.path).delete() }
         }

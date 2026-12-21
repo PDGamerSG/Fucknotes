@@ -2,6 +2,7 @@ package com.example.fucknotes
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.os.SystemClock
@@ -25,6 +26,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkShape
 import com.example.fucknotes.data.model.*
+import com.example.fucknotes.input.PenButtonEvent
+import com.example.fucknotes.input.PenInputBus
 import com.example.fucknotes.ui.editor.*
 import com.example.fucknotes.ui.editor.ink.InkCamera
 import com.example.fucknotes.ui.editor.ink.RED_HIGHLIGHTER_LABEL
@@ -220,6 +223,84 @@ class EditorDrawingToolsTest {
             val saved = runBlocking { ServiceLocator.notes(app).getNote(vm.state.value.noteId) }!!
             assertEquals(0xFFFBF3DE.toInt(), saved.colorArgb)
             assertEquals(PageAppearance.LIGHT, saved.appearance)
+        }
+    }
+
+    @Test fun holdingEraserRestoresTheSelectedPenAndReadingLockCanBeTurnedOff() {
+        withEditor(fullScreen = true) { vm, _ ->
+            val app = InstrumentationRegistry.getInstrumentation().targetContext
+            val settings = ServiceLocator.settings(app)
+            val previous = runBlocking { settings.settings.first() }
+            try {
+                runBlocking {
+                    settings.setPenPrimaryAction(PenButtonAction.HOLD_ERASER)
+                    settings.setLockReadingMode(true)
+                }
+                compose.waitUntil(5_000) { vm.state.value.penPrimaryAction == PenButtonAction.HOLD_ERASER }
+                compose.runOnIdle { vm.selectPen(2) }
+                compose.waitUntil(5_000) { vm.state.value.selectedPen == 2 }
+                val bounds = compose.onNodeWithTag("editor").fetchSemanticsNode().boundsInWindow
+                val from = bounds.center - Offset(70f, 0f)
+                val to = bounds.center + Offset(70f, 0f)
+
+                drawStylus(from, to)
+                compose.waitUntil(5_000) { vm.strokes.size == 1 }
+                compose.runOnIdle { PenInputBus.emit(PenButtonEvent.Pressed(PenButton.PRIMARY)) }
+                compose.waitUntil(5_000) { vm.state.value.effectiveTool == InkTool.ERASER }
+                drawStylus(from, to)
+                compose.waitUntil(5_000) { vm.strokes.isEmpty() }
+                compose.runOnIdle { PenInputBus.emit(PenButtonEvent.Released(PenButton.PRIMARY)) }
+                compose.waitUntil(5_000) { vm.state.value.effectiveTool == InkTool.PEN }
+                assertEquals(2, vm.state.value.selectedPen)
+
+                fun read() {
+                    compose.onNodeWithContentDescription(EditorChrome.FULL.lockLabel).performClick()
+                    compose.onNodeWithContentDescription(EditorChrome.COMPACT.lockLabel).performClick()
+                    compose.onNodeWithContentDescription(EditorChrome.READING.lockLabel).assertIsDisplayed()
+                }
+                read()
+                drawStylus(from, to)
+                compose.runOnIdle { PenInputBus.emit(PenButtonEvent.Pressed(PenButton.PRIMARY)) }
+                compose.waitForIdle()
+                compose.runOnIdle {
+                    assertEquals(InkTool.PEN, vm.state.value.effectiveTool)
+                    assertTrue("A locked page must reject stylus ink", vm.strokes.isEmpty())
+                    PenInputBus.emit(PenButtonEvent.Released(PenButton.PRIMARY))
+                }
+
+                compose.onNodeWithContentDescription(EditorChrome.READING.lockLabel).performClick()
+                compose.onNodeWithContentDescription("More").performClick()
+                compose.onNodeWithText("Reading lock").performClick()
+                compose.waitUntil(5_000) { !runBlocking { settings.settings.first() }.lockReadingMode }
+                read()
+                drawStylus(from, to)
+                compose.waitUntil(5_000) { vm.strokes.size == 1 }
+            } finally {
+                runBlocking {
+                    settings.setPenPrimaryAction(previous.penPrimaryAction)
+                    settings.setLockReadingMode(previous.lockReadingMode)
+                    settings.setSelectedPen(previous.selectedPen)
+                }
+            }
+        }
+    }
+
+    @Test fun toolbarPositionCanBeChangedFromTheOverflowMenu() {
+        withEditor(fullScreen = true) { _, _ ->
+            val editor = compose.onNodeWithTag("editor")
+            val lock = compose.onNodeWithContentDescription(EditorChrome.FULL.lockLabel)
+            fun choose(position: ToolbarPosition) {
+                compose.onNodeWithContentDescription("More").performClick()
+                compose.onNodeWithText("Toolbar position").performClick()
+                compose.onNodeWithText(position.label).performClick()
+            }
+            choose(ToolbarPosition.LEFT)
+            assertTrue(lock.fetchSemanticsNode().boundsInRoot.center.x < editor.fetchSemanticsNode().boundsInRoot.center.x)
+            choose(ToolbarPosition.RIGHT)
+            assertTrue(lock.fetchSemanticsNode().boundsInRoot.center.x > editor.fetchSemanticsNode().boundsInRoot.center.x)
+            choose(ToolbarPosition.TOP)
+            val eraser = compose.onNodeWithContentDescription("Eraser").fetchSemanticsNode().boundsInRoot
+            assertEquals(eraser.center.y, lock.fetchSemanticsNode().boundsInRoot.center.y, 2f)
         }
     }
 
@@ -495,6 +576,52 @@ class EditorDrawingToolsTest {
         }
     }
 
+    @Test fun secondPenButtonCanCycleTheSelectedPenColour() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val settings = ServiceLocator.settings(app)
+        val previous = runBlocking { settings.settings.first() }
+        try {
+            runBlocking { settings.setPenSecondaryAction(PenButtonAction.CYCLE_PEN_COLOR) }
+            withEditor { vm, _ ->
+                compose.waitUntil(5_000) { vm.state.value.penSecondaryAction == PenButtonAction.CYCLE_PEN_COLOR }
+                compose.runOnIdle { vm.selectPen(0) }
+                compose.runOnIdle { vm.handlePenButton(PenButtonEvent.Tapped(PenButton.SECONDARY)) }
+                compose.waitUntil(5_000) { vm.state.value.selectedPen == 1 }
+                assertEquals(InkTool.PEN, vm.state.value.tool)
+            }
+        } finally {
+            runBlocking {
+                settings.setPenSecondaryAction(previous.penSecondaryAction)
+                settings.setSelectedPen(previous.selectedPen)
+            }
+        }
+    }
+
+    @Test fun imagePageCanBeInsertedBetweenNotebookPages() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        withEditor(type = NoteType.NOTEBOOK) { vm, _ ->
+            val source = java.io.File(app.cacheDir, "image-page-test.png")
+            Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.BLUE)
+                compress(Bitmap.CompressFormat.PNG, 100, source.outputStream())
+                recycle()
+            }
+            try {
+                compose.runOnUiThread { vm.insertImagePage(Uri.fromFile(source), afterPage = 0) }
+                compose.waitUntil(10_000) {
+                    vm.pageCount == 2 && vm.state.value.attachments.any { it.pageIndex == 1 }
+                }
+                val image = vm.state.value.attachments.single { it.pageIndex == 1 }
+                val page = vm.state.value.page
+                assertEquals(page.widthDp, image.pageWidth, 0.01f)
+                assertEquals("The picture keeps its 3:2 shape", page.widthDp * 80 / 120, image.pageHeight, 0.01f)
+                assertEquals("and sits in the middle", (page.heightDp - image.pageHeight) / 2, image.pageY, 0.01f)
+            } finally {
+                source.delete()
+            }
+        }
+    }
+
     /** Taps a pen-bar tool wherever the bar has put it: on the bar, or behind "More tools". */
     private fun tapTool(onBar: String, inMenu: String) {
         if (compose.onAllNodesWithContentDescription(onBar).fetchSemanticsNodes().isNotEmpty()) {
@@ -514,11 +641,15 @@ class EditorDrawingToolsTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val repo = ServiceLocator.notes(app)
         val settings = ServiceLocator.settings(app)
-        // The owner's own bar and shape style are app-wide settings; the tests need every tool
-        // out and exact geometry, and put the owner's choices back afterwards.
+        // The tests need every tool on a horizontal bar and exact shapes. Restore the app-wide
+        // settings afterwards.
         val previous = runBlocking { settings.settings.first() }
         // Written before the editor exists, so its first reading of the settings already has them.
-        runBlocking { settings.setHiddenToolbarItems(emptySet()); settings.setSketchyShapes(false) }
+        runBlocking {
+            settings.setHiddenToolbarItems(emptySet())
+            settings.setSketchyShapes(false)
+            settings.setToolbarPosition(ToolbarPosition.TOP)
+        }
         val id = runBlocking { repo.createNote(type, null, "Drawing tools test") }
         val store = ViewModelStore()
         lateinit var vm: EditorViewModel
@@ -559,6 +690,9 @@ class EditorDrawingToolsTest {
                 settings.setFingerInputMode(previous.fingerInputMode)
                 settings.setHiddenToolbarItems(previous.hiddenToolbarItems)
                 settings.setSketchyShapes(previous.sketchyShapes)
+                settings.setToolbarPosition(previous.toolbarPosition)
+                settings.setPenSecondaryAction(previous.penSecondaryAction)
+                settings.setSelectedPen(previous.selectedPen)
             }
         }
     }
@@ -572,5 +706,29 @@ class EditorDrawingToolsTest {
             up()
         }
         compose.waitForIdle()
+    }
+
+    private fun drawStylus(from: Offset, to: Offset) {
+        val start = SystemClock.uptimeMillis()
+        val pen = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+        for (i in 0..10) {
+            val action = when (i) {
+                0 -> MotionEvent.ACTION_DOWN
+                10 -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val point = from + (to - from) * (i / 10f)
+            val coords = MotionEvent.PointerCoords().apply {
+                x = point.x
+                y = point.y
+                pressure = if (action == MotionEvent.ACTION_UP) 0f else 0.7f
+            }
+            compose.runOnUiThread {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 1,
+                    arrayOf(pen), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+                try { compose.activity.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            SystemClock.sleep(16)
+        }
     }
 }

@@ -21,10 +21,13 @@ enum class ToolbarTool(val key: String, val label: String) {
  */
 object ToolbarLayout {
     /** A button on a roomy bar, and the smallest it may shrink to on a tight one. */
-    const val SLOT_DP = 48f
-    const val TIGHT_SLOT_DP = 44f
+    const val SLOT_DP = 38f
+    const val TIGHT_SLOT_DP = 36f
     const val DIVIDER_DP = 9f
-    const val PANEL_PADDING_DP = 8f
+    const val PANEL_PADDING_DP = 6f
+
+    /** How tall a bar stands, for whatever has to be laid out clear of it. */
+    const val BAR_DP = SLOT_DP + PANEL_PADDING_DP
 
     fun penKey(slot: Int): String = "pen:$slot"
 

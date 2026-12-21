@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Crop32
 import androidx.compose.material.icons.outlined.CropPortrait
 import androidx.compose.material.icons.outlined.UnfoldMore
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -142,7 +141,7 @@ fun PageSizeRow(page: PageSpec, onPage: (PageSpec) -> Unit, modifier: Modifier =
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            AppMenu(menu, onDismissRequest = { menu = false }) {
                 PageFormat.entries.forEach { format ->
                     DropdownMenuItem(
                         text = {

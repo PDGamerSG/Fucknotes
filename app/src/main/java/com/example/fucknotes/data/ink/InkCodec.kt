@@ -7,6 +7,7 @@ import androidx.ink.brush.BrushFamily
 import androidx.ink.brush.StockBrushes
 import androidx.ink.storage.decode
 import androidx.ink.storage.encode
+import androidx.ink.strokes.ImmutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInputBatch
 import com.example.fucknotes.data.model.InkTool
@@ -30,7 +31,10 @@ data class InkStroke(
     val tool: InkTool,
     /** Optional clean-shape metadata; null keeps ordinary handwriting compact. */
     val shape: InkShape? = null,
-)
+) {
+    // The mesh is immutable. Compute once, off the UI thread for decoded ink.
+    val bounds = stroke.shape.computeBoundingBox()
+}
 
 /**
  * Persists Ink API strokes into the single `drawingJson` column on a note.
@@ -91,18 +95,37 @@ object InkCodec {
         val shape: InkShape? = null,
     )
 
+    private fun inputsOf(stroke: Stroke): String = encodedCache.getOrPut(stroke) {
+        val bytes = ByteArrayOutputStream().use { out ->
+            stroke.inputs.encode(out)
+            out.toByteArray()
+        }
+        Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    /** Identifies what a stroke looks like: the same ink always gives the same stamp. */
+    internal fun stamp(ink: InkStroke): Long {
+        val brush = ink.stroke.brush
+        var hash = inputsOf(ink.stroke).hashCode().toLong()
+        hash = hash * 1_000_003L + brush.colorIntArgb
+        hash = hash * 1_000_003L + brush.size.toRawBits()
+        return hash * 1_000_003L + ink.tool.ordinal * 31L + (ink.shape?.ordinal ?: -1)
+    }
+
+    /** [strokes] added to the end of stored ink, without building what is already there. */
+    fun append(raw: String, strokes: List<InkStroke>): String {
+        if (raw.isBlank()) return encode(strokes)
+        val stored = json.decodeFromString<Page>(raw)
+        val added = json.decodeFromString<Page>(encode(strokes))
+        return json.encodeToString(stored.copy(strokes = stored.strokes + added.strokes))
+    }
+
     fun encode(strokes: List<InkStroke>): String {
         if (strokes.isEmpty()) return ""
         val dtos = strokes.map { inkStroke ->
             val brush = inkStroke.stroke.brush
             StrokeDto(
-                inputs = encodedCache.getOrPut(inkStroke.stroke) {
-                    val bytes = ByteArrayOutputStream().use { out ->
-                        inkStroke.stroke.inputs.encode(out)
-                        out.toByteArray()
-                    }
-                    Base64.encodeToString(bytes, Base64.NO_WRAP)
-                },
+                inputs = inputsOf(inkStroke.stroke),
                 tool = inkStroke.tool.name,
                 colorArgb = brush.colorIntArgb,
                 size = brush.size,
@@ -131,17 +154,28 @@ object InkCodec {
     }
 
     /** One stroke from its stored form: the input batch decoded and the mesh built. */
-    fun decodeStroke(dto: StrokeDto): InkStroke? = runCatching {
+    fun decodeStroke(dto: StrokeDto): InkStroke? = decodeInputs(dto)?.let { build(dto, it) }
+
+    /** The cheap half of a stroke: where the pen went. */
+    internal fun decodeInputs(dto: StrokeDto): ImmutableStrokeInputBatch? = runCatching {
+        ByteArrayInputStream(Base64.decode(dto.inputs, Base64.NO_WRAP)).use { StrokeInputBatch.decode(it) }
+    }.getOrNull()
+
+    /** How far down the notebook a stroke begins. */
+    internal fun startOf(inputs: StrokeInputBatch): Float? = if (inputs.size == 0) null else inputs.get(0).y
+
+    /** The expensive half: the outline the pen leaves. */
+    internal fun build(dto: StrokeDto, inputs: ImmutableStrokeInputBatch): InkStroke? = runCatching {
         val tool = runCatching { InkTool.valueOf(dto.tool) }.getOrDefault(InkTool.PEN)
-        val inputs = ByteArrayInputStream(Base64.decode(dto.inputs, Base64.NO_WRAP))
-            .use { StrokeInputBatch.decode(it) }
         val brush = Brush.createWithColorIntArgb(
             family = if (dto.shape != null && tool == InkTool.MARKER) shapeFamily else familyForTool(tool),
             colorIntArgb = colorForTool(tool, dto.colorArgb),
             size = dto.size,
             epsilon = dto.epsilon,
         )
-        InkStroke(Stroke(brush = brush, inputs = inputs), tool, dto.shape)
+        InkStroke(Stroke(brush = brush, inputs = inputs), tool, dto.shape).also {
+            encodedCache[it.stroke] = dto.inputs
+        }
     }.getOrNull()
 
     /** Rebuilds only the brush, preserving the exact vector input batch and shape metadata. */

@@ -97,6 +97,7 @@ fun NoteCard(
             }
 
             when {
+                note.locked -> Text("Locked note")
                 preview.isNotBlank() -> Text(
                     text = preview,
                     style = MaterialTheme.typography.bodySmall,
@@ -106,7 +107,7 @@ fun NoteCard(
                 )
             }
 
-            if (tagNames.isNotEmpty()) {
+            if (!note.locked && tagNames.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     tagNames.take(3).forEach { tag ->
                         Box(

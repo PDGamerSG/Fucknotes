@@ -18,6 +18,9 @@ import kotlinx.coroutines.async
 import com.example.fucknotes.data.ink.InkCache
 import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.PageSpec
+import com.example.fucknotes.data.ink.NotebookLayout
+import com.example.fucknotes.data.ink.insertedPageIndex
+import com.example.fucknotes.data.ink.NotebookPageEdit
 import com.example.fucknotes.data.ink.InkShape
 import com.example.fucknotes.ui.editor.ink.ToolbarLayout
 import com.example.fucknotes.ui.editor.ink.ToolbarTool
@@ -33,11 +36,19 @@ import com.example.fucknotes.data.model.PaperStyle
 import com.example.fucknotes.data.model.PenPreset
 import com.example.fucknotes.data.model.PenButton
 import com.example.fucknotes.data.model.PenButtonAction
+import com.example.fucknotes.data.model.nextPenColorIndex
+import com.example.fucknotes.data.model.ToolbarPosition
+import com.example.fucknotes.input.PenButtonEvent
 import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.export.NoteExporter
 import com.example.fucknotes.media.AudioRecorder
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.reminder.ReminderScheduler
+import androidx.compose.runtime.derivedStateOf
+import com.example.fucknotes.ui.editor.ink.InkBuilders
+import com.example.fucknotes.ui.editor.ink.InkLoad
+import com.example.fucknotes.ui.editor.ink.PageInkStore
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -85,20 +96,25 @@ data class EditorUiState(
     val sketchyShapes: Boolean = true,
     /** Pen-bar items put away from the ⋯ menu; app-wide. See [ToolbarLayout]. */
     val hiddenToolbarItems: Set<String> = emptySet(),
+    val toolbarPosition: ToolbarPosition = ToolbarPosition.TOP,
+    val lockReadingMode: Boolean = true,
     val pens: List<PenPreset> = DefaultPenTray,
     val selectedPen: Int = 0,
     /** Mirrors the app-wide finger mode without changing the selected stylus tool. */
     val fingerInputMode: FingerInputMode = FingerInputMode.DRAW,
     /** Mirrors the app-wide setting; true pins the page scale against stray pinches. */
     val zoomLocked: Boolean = false,
+    val autoHideControls: Boolean = true,
+    val eraserRadius: Int = 6,
     /** This note's own light-or-dark choice; FOLLOW takes the app-wide setting. */
     val appearance: PageAppearance = PageAppearance.FOLLOW,
     /** Mirrors the app-wide "Dark mode for pages" setting, which a FOLLOW note takes. */
     val appDarkReader: Boolean = false,
     /** Actions assigned to the physical Xiaomi Pen controls. */
     val penPrimaryAction: PenButtonAction = PenButtonAction.TOGGLE_ERASER,
-    val penSecondaryAction: PenButtonAction = PenButtonAction.UNDO,
+    val penSecondaryAction: PenButtonAction = PenButtonAction.CYCLE_PEN_COLOR,
     val penTertiaryAction: PenButtonAction = PenButtonAction.REDO,
+    val heldEraserButtons: Set<PenButton> = emptySet(),
     val recording: Boolean = false,
     val recordingElapsedMs: Long = 0,
     val message: String? = null,
@@ -110,6 +126,8 @@ data class EditorUiState(
      * layered-ink toggle says; on a text note it follows the toggle.
      */
     val inkActive: Boolean get() = inkMode || type.isInk
+
+    val effectiveTool: InkTool get() = if (heldEraserButtons.isEmpty()) tool else InkTool.ERASER
 
     /** Night colours for this note's pages. */
     val darkReader: Boolean get() = appearance.isDark(appDarkReader)
@@ -125,6 +143,7 @@ data class EditorUiState(
 
 class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewModel(app) {
 
+    internal val readingPosition = ReadingPosition(app, noteId)
     private val repo = ServiceLocator.notes(app)
     private val settings = ServiceLocator.settings(app)
     private val exporter = NoteExporter(app, repo)
@@ -191,43 +210,72 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
      * and a save in that window must keep the stored JSON as it is: encoding the half-built list
      * would write a note with its tail cut off.
      */
-    private var inkLoaded = false
+    private var inkLoaded by mutableStateOf(false)
+
+    var editingPages by mutableStateOf(false)
+        private set
+
+    private val pictures = PageInkStore(app, noteId)
+
+    /** Where the stored ink stands. Until it is all built, the pages show their stored pictures. */
+    internal var inkLoad by mutableStateOf(InkLoad(loading = true, store = pictures))
+        private set
+
+    /** The strokes of the page being opened, shown first when it has no picture yet. */
+    private var early by mutableStateOf<List<InkStroke>>(emptyList())
+    private val shown = derivedStateOf { if (early.isEmpty()) strokes else early + strokes }
+
+    /** What the page draws; the same list as [strokes] once the stored ink has arrived. */
+    val shownStrokes: List<InkStroke> get() = shown.value
 
     /**
-     * Builds the stored strokes off the main thread, a batch at a time, and appends each batch
-     * as it lands — so the first lines are on the page within a few frames and the user can
-     * start writing while the rest arrive. Batches start small and grow; building runs across
-     * the Default dispatcher's threads.
+     * Builds the stored strokes away from the main thread. Until they are all there [strokes]
+     * holds only what is being written now, and the stored ink then goes in front of it in one
+     * step — so the note can be written on at once, and no save or undo ever sees half a page.
      */
-    private fun loadInk(json: String) = viewModelScope.launch {
-        val dtos = withContext(Dispatchers.Default) { InkCodec.parse(json) }
-        if (dtos.isEmpty()) {
-            inkLoaded = true
-            InkCache.put(noteId, json, strokes)
-            return@launch
-        }
-        val batches = buildList {
-            var start = 0
-            var size = 24
-            while (start < dtos.size) {
-                add(dtos.subList(start, minOf(dtos.size, start + size)))
-                start += size
-                size = minOf(size * 2, 256)
+    private fun loadInk(json: String, page: PageSpec) = viewModelScope.launch {
+        val hadPictures = inkLoad.pictures != null
+        val stored = withContext(InkBuilders) {
+            val dtos = InkCodec.parse(json)
+            val inputs = dtos.chunked(256).map { part -> async { part.map(InkCodec::decodeInputs) } }.awaitAll().flatten()
+            val built = arrayOfNulls<InkStroke>(dtos.size)
+            suspend fun build(which: List<Int>) = coroutineScope {
+                which.chunked(48).forEach { part ->
+                    launch { part.forEach { i -> built[i] = inputs[i]?.let { InkCodec.build(dtos[i], it) } } }
+                }
             }
-        }
-        val loaded = ArrayList<InkStroke>(dtos.size)
-        coroutineScope {
-            val built = batches.map { batch -> async(Dispatchers.Default) { batch.mapNotNull { InkCodec.decodeStroke(it) } } }
-            built.forEach { deferred ->
-                val part = deferred.await()
-                loaded += part
-                // Appended, not assigned: a stroke written while the rest is still arriving stays.
-                strokes = strokes + part
+            val (first, rest) = if (hadPictures || _state.value.type != NoteType.NOTEBOOK) emptyList<Int>() to dtos.indices.toList() else {
+                val centre = readingPosition.camera.pageAtCentre(page)
+                dtos.indices.partition { i -> inputs[i]?.let { InkCodec.startOf(it) }
+                    ?.let { NotebookLayout.pageIndexAt(it, page) in centre - 1..centre + 1 } ?: false }
             }
+            if (first.isNotEmpty()) {
+                build(first)
+                val opening = first.mapNotNull { built[it] }
+                withContext(Dispatchers.Main.immediate) { early = opening }
+            }
+            build(rest)
+            built.filterNotNull()
         }
+        // History recorded meanwhile knew only the new strokes; the stored ones were there too.
+        for (stack in listOf(undoStack, redoStack)) for (i in stack.indices) stack[i] = stored + stack[i]
+        strokes = if (strokes.isEmpty()) stored else stored + strokes
+        early = emptyList()
+        inkLoad = InkLoad(loading = false, store = pictures, stored = stored.size)
         inkLoaded = true
-        if (!inkDirty) InkCache.put(noteId, json, strokes)
-        else scheduleSave()
+        if (!inkDirty) {
+            InkCache.put(noteId, json, strokes)
+            if (!hadPictures) publishPictures()
+        } else scheduleSave()
+    }
+
+    /** Leaves pictures of the pages behind, so the note opens on them next time. */
+    private fun publishPictures() {
+        val s = _state.value
+        if (!s.loaded || !inkLoaded || inkDirty || s.type != NoteType.NOTEBOOK) return
+        val camera = readingPosition.camera
+        pictures.publish(PageInkStore.keyOf(encodedInk), strokes, s.page, pageCount, s.darkReader,
+            camera.pageAtCentre(s.page), camera.scale)
     }
 
     init {
@@ -241,9 +289,13 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                 _state.value = current.copy(
                     fingerInputMode = s.fingerInputMode,
                     zoomLocked = s.zoomLocked,
+                    autoHideControls = s.autoHideControls,
+                    eraserRadius = s.eraserRadius,
                     appDarkReader = s.darkReader,
                     sketchyShapes = s.sketchyShapes,
                     hiddenToolbarItems = s.hiddenToolbarItems,
+                    toolbarPosition = s.toolbarPosition,
+                    lockReadingMode = s.lockReadingMode,
                     pens = s.penTray,
                     selectedPen = index,
                     penPrimaryAction = s.penPrimaryAction,
@@ -265,9 +317,17 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             // The page shows the moment the row is read; the ink follows, in order, as it is built.
             // A note opened a moment ago comes back whole from the cache.
             val cached = InkCache.get(noteId, note.drawingJson)
+            val page = PageSpec.decode(note.pageFormat)
+            val appDark = settings.settings.first().darkReader
             if (cached != null) {
                 strokes = cached
                 inkLoaded = true
+                inkLoad = InkLoad(loading = false, store = pictures, stored = cached.size)
+            } else if (note.type == NoteType.NOTEBOOK) {
+                val stored = withContext(Dispatchers.IO) {
+                    pictures.open(PageInkStore.keyOf(note.drawingJson), page, note.appearance.isDark(appDark))
+                }
+                inkLoad = InkLoad(loading = true, store = pictures, pictures = stored)
             }
             _state.value = _state.value.copy(
                 loaded = true,
@@ -279,19 +339,20 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                 colorArgb = note.colorArgb,
                 lineColorArgb = note.lineColorArgb,
                 lineSpacingDp = note.lineSpacingDp,
-                page = PageSpec.decode(note.pageFormat),
+                page = page,
+                appDarkReader = appDark,
                 appearance = note.appearance,
-                pinned = false,
-                locked = false,
+                pinned = note.pinned,
+                locked = note.locked,
                 archived = note.archived,
-                reminderAt = null,
+                reminderAt = note.reminderAt,
                 updatedAt = note.updatedAt,
                 inkMode = note.type.isInk,
             )
             reachedPages = note.pageCount.coerceIn(1, MAX_NOTEBOOK_PAGES)
             pagesExplicitlyCreated = note.pagesExplicitlyCreated
             recountPages()
-            if (cached == null) loadInk(note.drawingJson)
+            if (cached == null) loadInk(note.drawingJson, page)
         }
         repo.observeAttachments(noteId)
             .onEach { list -> _state.value = _state.value.copy(attachments = list) }
@@ -443,9 +504,24 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     }
 
     /** Applies the action assigned to a physical Xiaomi Pen button. */
-    fun handlePenButton(button: PenButton) {
-        if (!_state.value.inkActive) return
+    fun handlePenButton(event: PenButtonEvent) {
+        val button = when (event) {
+            is PenButtonEvent.Released -> {
+                val current = _state.value
+                if (event.button in current.heldEraserButtons) {
+                    _state.value = current.copy(heldEraserButtons = current.heldEraserButtons - event.button)
+                }
+                return
+            }
+            PenButtonEvent.Reset -> {
+                releaseHeldEraser()
+                return
+            }
+            is PenButtonEvent.Pressed -> event.button
+            is PenButtonEvent.Tapped -> event.button
+        }
         val current = _state.value
+        if (!current.inkActive || editingPages) return
         val action = when (button) {
             PenButton.PRIMARY -> current.penPrimaryAction
             PenButton.SECONDARY -> current.penSecondaryAction
@@ -454,13 +530,44 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
         when (action) {
             PenButtonAction.NONE -> Unit
             PenButtonAction.TOGGLE_ERASER -> toggleEraser()
+            PenButtonAction.HOLD_ERASER -> if (event is PenButtonEvent.Pressed) {
+                _state.value = current.copy(heldEraserButtons = current.heldEraserButtons + button)
+            }
             PenButtonAction.UNDO -> undo()
             PenButtonAction.REDO -> redo()
             PenButtonAction.PEN -> setTool(InkTool.PEN)
             PenButtonAction.MARKER -> setTool(InkTool.MARKER)
             PenButtonAction.HIGHLIGHTER -> setTool(InkTool.HIGHLIGHTER)
             PenButtonAction.PAN -> setTool(InkTool.PAN)
+            PenButtonAction.CYCLE_PEN_COLOR -> if (event is PenButtonEvent.Pressed || event is PenButtonEvent.Tapped) {
+                cyclePenColor()
+            }
         }
+    }
+
+    /** Selects the next colour in the active brush family, preserving pen versus highlighter. */
+    fun cyclePenColor() {
+        val current = _state.value
+        val next = nextPenColorIndex(current.pens, current.selectedPen) { ToolbarLayout.penKey(it) !in current.hiddenToolbarItems }
+        if (next != current.selectedPen) selectPen(next)
+    }
+
+    fun releaseHeldEraser() {
+        val current = _state.value
+        if (current.heldEraserButtons.isNotEmpty()) _state.value = current.copy(heldEraserButtons = emptySet())
+    }
+
+    internal fun inputTool(): InkTool = _state.value.effectiveTool
+
+    fun setToolbarPosition(position: ToolbarPosition) {
+        _state.value = _state.value.copy(toolbarPosition = position)
+        viewModelScope.launch { settings.setToolbarPosition(position) }
+    }
+
+    fun toggleReadingLock() {
+        val locked = !_state.value.lockReadingMode
+        _state.value = _state.value.copy(lockReadingMode = locked)
+        viewModelScope.launch { settings.setLockReadingMode(locked) }
     }
 
     /** Sets touch behavior independently of the pen/eraser, and restores a brush after legacy pan. */
@@ -550,6 +657,10 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     }
 
     /** Pins or releases the page scale for every ink note. */
+    fun setEraserRadius(radius: Int) {
+        viewModelScope.launch { settings.setEraserRadius(radius) }
+    }
+
     fun toggleZoomLock() {
         viewModelScope.launch { settings.setZoomLocked(!_state.value.zoomLocked) }
     }
@@ -685,8 +796,8 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
         pageCount = reachedPages
         // Page creation is an explicit user action. Persist it immediately in the process scope so
         // a quick back/navigation cannot cancel the normal 400 ms editor autosave and lose sheets.
-        flushPendingSave()
         scheduleSave()
+        flushPendingSave()
         return pageCount - 1
     }
 
@@ -739,6 +850,90 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
 
     fun attachImage(uri: Uri, pageIndex: Int = 0) = viewModelScope.launch {
         importPageImage(uri, pageIndex)
+    }
+
+    /** Inserts a full-page image immediately after [afterPage], shifting later notebook content. */
+    fun insertImagePage(uri: Uri, afterPage: Int, onInserted: (Int) -> Unit = {}) = viewModelScope.launch {
+        if (pageCount >= MAX_NOTEBOOK_PAGES) {
+            emit("This notebook already has $MAX_NOTEBOOK_PAGES pages")
+            return@launch
+        }
+        val index = insertedPageIndex(pageCount, afterPage)
+        changePages(NotebookPageEdit.Insert(index), uri) { onInserted(index) }
+    }
+
+    fun editPages(edit: NotebookPageEdit, onDone: () -> Unit = {}) = viewModelScope.launch {
+        require(edit !is NotebookPageEdit.Insert)
+        changePages(edit, null, onDone)
+    }
+
+    private suspend fun changePages(edit: NotebookPageEdit, source: Uri?, onDone: () -> Unit) {
+        if (editingPages || _state.value.type != NoteType.NOTEBOOK) return
+        editingPages = true
+        var staged: File? = null
+        try {
+            // Reordering a partially decoded note would leave the remaining ink on the wrong pages.
+            androidx.compose.runtime.snapshotFlow { inkLoaded }.first { it }
+            val page = _state.value.page
+            val oldCount = pageCount
+            val count = edit.newCount(oldCount)
+            val image = if (edit is NotebookPageEdit.Insert) {
+                val file = MediaStore.importImage(getApplication<Application>(), checkNotNull(source))
+                    ?: error("That image could not be read")
+                staged = file
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds) }
+                // Fitted to the page, never stretched over it.
+                com.example.fucknotes.media.pageImage(
+                    noteId, file, edit.index, page, bounds.outWidth, bounds.outHeight, margin = 0f,
+                )
+            } else null
+            saveMutex.withLock {
+                val original = strokes
+                val savedInk = encodedInk.takeUnless { inkDirty }
+                val (next, encoded) = withContext(Dispatchers.Default) {
+                    val moved = original.chunked(64).map { part -> async(InkBuilders) { part.mapNotNull { ink ->
+                        // Keep a stroke that crosses a boundary whole, with its centre page.
+                        val bounds = ink.bounds ?: return@mapNotNull ink
+                        val old = NotebookLayout.pageIndexAt((bounds.yMin + bounds.yMax) / 2f, page)
+                        val target = edit.destination(old) ?: return@mapNotNull null
+                        if (old == target) ink else com.example.fucknotes.ui.editor.ink.Lasso.translate(
+                            ink, 0f, (target - old) * NotebookLayout.strideOf(page),
+                        )
+                    } } }.awaitAll().flatten()
+                    if (savedInk != null && moved == original) original to savedInk
+                    else moved to InkCodec.encode(moved)
+                }
+                check(original === strokes && oldCount == pageCount && page == _state.value.page) {
+                    "The notebook changed during the edit. Try again."
+                }
+                withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) {
+                        repo.editNotebookPages(noteId, oldCount, page, edit, encoded, image)
+                    }
+                    staged = null
+                    // Ink-only undo snapshots cannot describe an old arrangement of backgrounds.
+                    undoStack.clear()
+                    redoStack.clear()
+                    canUndoInk = false
+                    canRedoInk = false
+                    strokes = next
+                    encodedInk = encoded
+                    inkDirty = false
+                    InkCache.put(noteId, encoded, next)
+                    reachedPages = count
+                    pagesExplicitlyCreated = true
+                    recountPages()
+                }
+            }
+            onDone()
+        } catch (error: Exception) {
+            staged?.delete()
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            emit("Could not update pages: ${error.message}")
+        } finally {
+            editingPages = false
+        }
     }
 
     private suspend fun importPageImage(uri: Uri, pageIndex: Int) {
@@ -828,15 +1023,28 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
 
     // ---- export ------------------------------------------------------------
 
+    private val _pdfProgress = MutableStateFlow<String?>(null)
+    val pdfProgress: kotlinx.coroutines.flow.StateFlow<String?> = _pdfProgress
+
     /** Exports the note as it is set: black pages in dark mode, light pages otherwise. */
     fun export(format: ExportFormat, onReady: (File, String) -> Unit) =
         viewModelScope.launch {
-            saveNow()
-            val note = repo.getNote(noteId) ?: return@launch
-            val editable = format == ExportFormat.PDF && settings.settings.first().editablePdfExports
-            runCatching { exporter.export(note, format, _state.value.darkReader, editable) }
-                .onSuccess { onReady(it, format.mime) }
-                .onFailure { emit("Export failed: ${it.message}") }
+            val pdf = format == ExportFormat.PDF
+            if (pdf && !_pdfProgress.compareAndSet(null, "Preparing PDF…")) return@launch
+            try {
+                saveNow()
+                val note = repo.getNote(noteId) ?: return@launch
+                val editable = pdf && settings.settings.first().editablePdfExports
+                val file = exporter.export(note, format, _state.value.darkReader, editable) {
+                    if (pdf) _pdfProgress.value = it
+                }
+                onReady(file, format.mime)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                emit("Export failed: ${error.message}")
+            } finally {
+                if (pdf) _pdfProgress.value = null
+            }
         }
 
     fun shareIntentFor(file: File, mime: String) = exporter.shareIntent(file, mime)
@@ -851,6 +1059,12 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     }
 
     // ---- lifecycle ---------------------------------------------------------
+
+    fun newNotebook(onDone: (Long) -> Unit) = viewModelScope.launch {
+        saveNow()
+        val folder = repo.getNote(noteId)?.folderId
+        onDone(repo.createNote(NoteType.NOTEBOOK, folder, title = "Untitled Notebook"))
+    }
 
     fun duplicate(onDone: (Long) -> Unit) = viewModelScope.launch {
         saveNow()
@@ -889,7 +1103,13 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
         _state.value = _state.value.copy(message = text)
     }
 
+    // A tab switch, stop and onCleared can all flush the same note. Avoid fetching and
+    // comparing multi-megabyte ink columns when nothing changed since the last write.
+    private var revision = 0L
+    private var savedRevision = 0L
+
     private fun scheduleSave() {
+        revision++
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(400)
@@ -900,7 +1120,7 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     fun flushPendingSave() {
         saveJob?.cancel()
         ServiceLocator.persistenceScope().launch {
-            runCatching { saveNow() }.onFailure {
+            runCatching { saveNow(); publishPictures() }.onFailure {
                 android.util.Log.e("NotesSave", "Could not save note $noteId", it)
             }
         }
@@ -909,7 +1129,8 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     suspend fun saveNow() = withContext(NonCancellable + Dispatchers.Main.immediate) {
         saveMutex.withLock {
             val s = _state.value
-            if (!s.loaded) return@withLock
+            val savingRevision = revision
+            if (!s.loaded || savedRevision == savingRevision) return@withLock
             val snapshot = strokes
             val snapshotPageCount = pageCount
             val snapshotExplicitPages = pagesExplicitlyCreated
@@ -922,13 +1143,17 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                 inkDirty = strokes !== snapshot
                 InkCache.put(noteId, encodedInk, snapshot)
             }
+            // Written before the stored ink had arrived: add it to what is stored, so leaving early
+            // loses nothing. The full list is encoded once it is here.
+            val drawing = if (inkLoaded || snapshot.isEmpty()) encodedInk
+                else withContext(Dispatchers.Default) { InkCodec.append(encodedInk, snapshot) }
 
             val next = existing.copy(
                 title = s.title,
                 body = s.body,
                 type = s.type,
                 checklistJson = repo.encodeChecklist(s.checklist),
-                drawingJson = encodedInk,
+                drawingJson = drawing,
                 paperStyle = s.paperStyle,
                 colorArgb = s.colorArgb,
                 lineColorArgb = s.lineColorArgb,
@@ -937,15 +1162,15 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                 appearance = s.appearance,
                 pageCount = snapshotPageCount.coerceAtLeast(1),
                 pagesExplicitlyCreated = snapshotExplicitPages,
-                pinned = s.pinned,
                 archived = s.archived,
-                locked = s.locked,
             )
             // Opening a note is not an edit. The shelf sorts by "last edited", and every leave,
             // stop and screen pop used to rewrite the row — so reading a notebook moved it to the
             // top. Only write, and only bump the timestamp, when something actually differs.
-            if (next == existing) return@withLock
-            repo.save(next)
+            withContext(Dispatchers.IO) {
+                if (next != existing) repo.save(next)
+            }
+            savedRevision = savingRevision
         }
     }
 

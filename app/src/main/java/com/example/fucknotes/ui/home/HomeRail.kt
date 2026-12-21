@@ -24,12 +24,15 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.common.AppMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +45,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush as PaintBrush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.fucknotes.data.db.FolderEntity
 import com.example.fucknotes.ui.common.RailArtwork
@@ -50,14 +57,14 @@ import com.example.fucknotes.ui.theme.brand
 
 /** How wide the rail sits when it is permanent. Narrow enough to leave a tablet its whole sheet. */
 val RailWidth = 280.dp
+private val CompactRailWidth = 64.dp
 
 /**
  * The folder rail.
  *
  * One tinted column holding everything that answers "which notes am I looking at" — scopes,
- * folders, tags, trash — so the sheet beside it can be nothing but notes. It is the same composable
- * whether it is pinned open on a tablet or slid in as a drawer on a phone; only [onCollapse]
- * differs, and a null there simply drops the button that would have closed it.
+ * folders, tags, trash — so the sheet beside it can be nothing but notes. The pinned rail can
+ * shrink to a row of navigation icons, while the drawer always shows the folder and tag tree.
  */
 @Composable
 fun HomeRail(
@@ -73,19 +80,36 @@ fun HomeRail(
     onToggleTheme: () -> Unit,
     onTrash: () -> Unit,
     onSettings: () -> Unit,
+    onToggleSidebar: () -> Unit,
     modifier: Modifier = Modifier,
-    onCollapse: (() -> Unit)? = null,
+    collapsed: Boolean = false,
+    inDrawer: Boolean = false,
 ) {
     val brand = MaterialTheme.brand
+    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(
         modifier
-            .width(RailWidth)
+            .width(if (collapsed) CompactRailWidth else RailWidth)
             .fillMaxHeight()
             // Composited once: the gradient and the artwork's paths were re-triangulated and
             // re-drawn on every shelf frame otherwise. A ripple or a count change re-renders it.
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .background(PaintBrush.verticalGradient(listOf(brand.railTop, brand.railBottom)))
     ) {
+        if (collapsed) {
+            CompactHomeRail(
+                scope = state.scope,
+                darkTheme = darkTheme,
+                onScope = onScope,
+                onExpand = onToggleSidebar,
+                onNewCollection = { onNewFolder(null) },
+                onToggleTheme = onToggleTheme,
+                onTrash = onTrash,
+                onSettings = onSettings,
+            )
+            return@Box
+        }
+
         // The horizon sits behind the rows and gives the list a bottom, so a short folder list does
         // not end in a stretch of empty wash.
         RailArtwork(
@@ -113,7 +137,11 @@ fun HomeRail(
         )
 
         Column(Modifier.fillMaxHeight()) {
-            RailHeader(onCollapse = onCollapse, onNewFolder = { onNewFolder(null) })
+            RailHeader(
+                inDrawer = inDrawer,
+                onToggleSidebar = onToggleSidebar,
+                onNewFolder = { onNewFolder(null) },
+            )
 
             Column(
                 Modifier
@@ -171,7 +199,7 @@ fun HomeRail(
                                 onClick = { onScope(Scope.Tag(tag.id, tag.name)) },
                                 onLongClick = { menu = true },
                             )
-                            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            AppMenu(menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
                                     text = { Text("Delete tag") },
                                     leadingIcon = { Icon(Icons.Outlined.Delete, null) },
@@ -186,8 +214,8 @@ fun HomeRail(
             }
 
             RailRow(
-                label = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) "Light mode" else "Dark mode",
-                icon = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                label = if (darkTheme) "Light mode" else "Dark mode",
+                icon = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                 onClick = onToggleTheme,
             )
             RailRow(label = "Trash", icon = Icons.Outlined.Delete, onClick = onTrash)
@@ -209,25 +237,31 @@ fun HomeRail(
     }
 }
 
-/** Rail header: collapse on the left, new folder on the right — the two things the rail itself does. */
 @Composable
-private fun RailHeader(onCollapse: (() -> Unit)?, onNewFolder: () -> Unit) {
+private fun RailHeader(inDrawer: Boolean, onToggleSidebar: () -> Unit, onNewFolder: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onCollapse != null) {
-            ToolButton(
-                icon = Icons.AutoMirrored.Outlined.MenuOpen,
-                label = "Hide folders",
-                onClick = onCollapse,
-            )
+        SidebarToggle(
+            label = if (inDrawer) "Hide folders" else "Collapse sidebar",
+            collapsed = false,
+            onClick = onToggleSidebar,
+        )
+        if (inDrawer) {
+            Spacer(Modifier.weight(1f))
         } else {
-            Text("Notes", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.brand.railText)
+            Text(
+                "Notes",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.brand.railText,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Spacer(Modifier.weight(1f))
         Box {
             ToolButton(
                 icon = Icons.Outlined.CreateNewFolder,
@@ -243,4 +277,63 @@ private fun RailHeader(onCollapse: (() -> Unit)?, onNewFolder: () -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun SidebarToggle(label: String, collapsed: Boolean, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Icon(
+            imageVector = if (collapsed) Icons.Outlined.Menu else Icons.AutoMirrored.Outlined.MenuOpen,
+            contentDescription = label,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+private fun CompactHomeRail(
+    scope: Scope,
+    darkTheme: Boolean,
+    onScope: (Scope) -> Unit,
+    onExpand: () -> Unit,
+    onNewCollection: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onTrash: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Column(Modifier.fillMaxHeight().fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.padding(vertical = 10.dp)) {
+            SidebarToggle(label = "Expand sidebar", collapsed = true, onClick = onExpand)
+        }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CompactRailItem(Icons.AutoMirrored.Outlined.Notes, "All notes", scope == Scope.All) { onScope(Scope.All) }
+            CompactRailItem(Icons.Outlined.Inbox, "Unfiled", scope == Scope.Unfiled) { onScope(Scope.Unfiled) }
+            CompactRailItem(Icons.Outlined.Archive, "Archive", scope == Scope.Archive) { onScope(Scope.Archive) }
+            CompactRailItem(Icons.Outlined.CreateNewFolder, "New collection", onClick = onNewCollection)
+            HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+            CompactRailItem(
+                icon = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                label = if (darkTheme) "Light mode" else "Dark mode",
+                onClick = onToggleTheme,
+            )
+            CompactRailItem(Icons.Outlined.Delete, "Trash", onClick = onTrash)
+            CompactRailItem(Icons.Outlined.Settings, "Settings", onClick = onSettings)
+        }
+    }
+}
+
+@Composable
+private fun CompactRailItem(icon: ImageVector, label: String, active: Boolean? = null, onClick: () -> Unit) {
+    ToolButton(
+        icon = icon,
+        label = label,
+        onClick = onClick,
+        modifier = if (active == null) Modifier else Modifier.semantics { selected = active },
+        selected = active == true,
+        size = 48.dp,
+        tint = if (active == true) null else MaterialTheme.brand.railText,
+    )
 }

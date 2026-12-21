@@ -16,12 +16,11 @@ import com.example.fucknotes.media.PdfImporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -29,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -72,14 +72,12 @@ class DriveSync(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
-    private val api = DriveApi { force -> auth.token(force) }
+    private val api = DriveApi { force -> auth.token(force, settings.settings.first().driveEmail) }
     private val exporter by lazy { NoteExporter(context, repo) }
     private val restorer by lazy { NoteRestorer(context, repo, settings) }
 
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
-
-    private var pendingChange: Job? = null
 
     init {
         watchShelf()
@@ -88,35 +86,47 @@ class DriveSync(
     // ---- account ----------------------------------------------------------------------------------
 
     /** Starts the sign-in: silent when Google already agreed, otherwise a consent sheet to show. */
-    suspend fun signIn(): SignIn = try {
-        when (val access = auth.request()) {
+    suspend fun signIn(): SignIn = mutex.withLock {
+        login { auth.request(settings.settings.first().driveEmail) }
+    }
+
+    suspend fun finishSignIn(data: Intent?): SignIn = mutex.withLock {
+        login {
+            val token = auth.fromConsent(data) ?: error("Google Drive access was not granted")
+            DriveAuth.Access.Granted(token)
+        }
+    }
+
+    private suspend fun login(request: suspend () -> DriveAuth.Access): SignIn = try {
+        when (val access = request()) {
             is DriveAuth.Access.NeedsConsent -> SignIn.Consent(access.intent)
             is DriveAuth.Access.Granted -> SignIn.Done(rememberAccount())
         }
     } catch (error: Exception) {
+        auth.forget()
+        if (error is kotlinx.coroutines.CancellationException) throw error
         SignIn.Failed(describe(error))
-    }
-
-    /** Finishes the sign-in after the consent sheet; null when the user backed out. */
-    suspend fun finishSignIn(data: Intent?): SignIn {
-        auth.fromConsent(data) ?: return SignIn.Failed("Google Drive access was not granted")
-        return try { SignIn.Done(rememberAccount()) } catch (error: Exception) { SignIn.Failed(describe(error)) }
     }
 
     private suspend fun rememberAccount(): String {
         val user = api.about()
-        settings.setDriveAccount(user.emailAddress.ifBlank { "Google account" }, user.displayName)
+        val previous = settings.settings.first().driveEmail
+        check(user.emailAddress.isNotBlank()) { "Google Drive did not return an account email" }
+        check('@' !in previous || previous.equals(user.emailAddress, ignoreCase = true)) {
+            "Choose the connected Drive account or log out first"
+        }
+        settings.setDriveAccount(user.emailAddress, user.displayName)
         syncInBackground()
         return user.emailAddress
     }
 
-    suspend fun signOut() {
-        pendingChange?.cancel()
-        auth.forget()?.let { api.revoke(it) }
+    suspend fun signOut() = mutex.withLock {
+        val token = auth.forget()
         settings.clearDriveAccount()
         db.driveDao().clearFiles()
         db.driveDao().clearFolders()
         _status.value = Status()
+        if (token != null) api.revoke(token)
     }
 
     /** The app's folder in the Drive web app, once it exists. */
@@ -142,8 +152,9 @@ class DriveSync(
     /** Every note write lands here; a sync follows once the shelf has been quiet for a moment. */
     @OptIn(FlowPreview::class)
     private fun watchShelf() {
-        db.driveDao().observeNoteStamp()
-            .distinctUntilChanged()
+        combine(db.driveDao().observeNoteStamp(), db.folderDao().observeAll()) { stamp, folders ->
+            stamp to folders
+        }.distinctUntilChanged()
             .drop(1)
             .debounce(CHANGE_DEBOUNCE_MS)
             .onEach {
@@ -156,29 +167,41 @@ class DriveSync(
     // ---- the sync -----------------------------------------------------------------------------------
 
     /** Uploads what changed. Throws [DriveAuth.ConsentRequiredException] when Google wants the user. */
-    suspend fun syncNow() {
-        if (!settings.settings.first().driveSignedIn) return
-        if (!mutex.tryLock()) return
+    suspend fun syncNow() = mutex.withLock {
+        check(settings.settings.first().driveSignedIn) { "Log in with Drive first" }
         try {
             _status.value = Status(Phase.RUNNING, "Checking Drive…")
             val folderIds = ensureFolders()
-            val notes = db.noteDao().allNotes()
+            val notes = db.driveDao().summaries()
             val local = notes.map {
-                SyncPlanner.LocalNote(it.id, it.title, it.updatedAt, it.folderId, it.archived, it.deletedAt != null)
+                SyncPlanner.LocalNote(it.id, it.title, it.updatedAt, it.folderId, it.archived, it.deletedAt != null, it.locked)
             }
-            val mappings = db.driveDao().allFiles().map {
+            val mappingById = db.driveDao().allFiles().associateBy { it.noteId }.toMutableMap()
+            if (mappingById.isEmpty() && local.any { !it.trashed }) {
+                // Logout clears local mappings. Reuse this install's files on the next login.
+                val install = settings.installId()
+                val files = api.list(
+                    "trashed = false and appProperties has { key='$PROP_INSTALL' and value='${DriveApi.q(install)}' }"
+                )
+                val knownIds = local.filterNot { it.trashed }.mapTo(mutableSetOf()) { it.id }
+                recoverMappings(files, install, knownIds, folderIds).forEach { record ->
+                    db.driveDao().upsertFile(record)
+                    mappingById[record.noteId] = record
+                }
+            }
+            val mappings = mappingById.values.map {
                 SyncPlanner.Mapping(it.noteId, it.fileId, it.folderKey, it.name, it.syncedUpdatedAt)
             }
             val actions = SyncPlanner.plan(local, mappings)
             val byId = notes.associateBy { it.id }
-            val mappingById = db.driveDao().allFiles().associateBy { it.noteId }.toMutableMap()
             actions.forEachIndexed { index, action ->
                 val note = byId[action.noteId]
                 val label = note?.title?.ifBlank { "Untitled" } ?: "note"
                 _status.value = Status(Phase.RUNNING, describe(action, label), index, actions.size)
                 when (action) {
                     is SyncPlanner.Action.Upload -> {
-                        val entity = note ?: return@forEachIndexed
+                        val entity = repo.getNote(action.noteId) ?: return@forEachIndexed
+                        if (entity.locked || entity.deletedAt != null || entity.updatedAt != note?.updatedAt) return@forEachIndexed
                         // The file in Drive shows the note as it is set: black pages in dark mode.
                         val pdf = exporter.exportEditablePdf(
                             entity, entity.appearance.isDark(settings.settings.first().darkReader),
@@ -191,6 +214,7 @@ class DriveSync(
                             )
                             // A file the user removed from Drive is simply made again.
                             val existing = action.existingFileId?.takeIf { api.get(it)?.trashed == false }
+                            if (db.noteDao().isLocked(entity.id)) return@forEachIndexed
                             val uploaded = api.upload(pdf, DriveApi.MIME_PDF, action.name, parent, properties, existing)
                             val previous = mappingById[entity.id]
                             if (existing != null && previous != null && previous.folderKey != action.folderKey) {
@@ -215,7 +239,11 @@ class DriveSync(
                         db.driveDao().upsertFile(previous.copy(name = action.name))
                     }
                     is SyncPlanner.Action.Trash -> {
-                        runCatching { api.update(action.fileId, trashed = true) }
+                        try {
+                            api.update(action.fileId, trashed = true)
+                        } catch (e: DriveApi.DriveHttpException) {
+                            if (e.status != 404) throw e // keep the mapping for retry
+                        }
                         db.driveDao().deleteFile(action.noteId)
                         mappingById.remove(action.noteId)
                     }
@@ -224,12 +252,15 @@ class DriveSync(
             settings.setDriveLastSync(System.currentTimeMillis())
             _status.value = Status(Phase.IDLE, "", actions.size, actions.size)
         } catch (error: Exception) {
-            if (error is kotlinx.coroutines.CancellationException) throw error
+            if (error is kotlinx.coroutines.CancellationException) {
+                _status.value = Status()
+                throw error
+            }
             val message = describe(error)
             settings.setDriveLastError(message)
             _status.value = Status(Phase.ERROR, message)
             throw error
-        } finally { mutex.unlock() }
+        }
     }
 
     /**
@@ -237,25 +268,43 @@ class DriveSync(
      * filed under the same collection names. Returns how many arrived.
      */
     suspend fun restoreFromDrive(): Int {
-        if (!settings.settings.first().driveSignedIn) return 0
         mutex.withLock {
+            check(settings.settings.first().driveSignedIn) { "Log in with Drive first" }
             try {
                 _status.value = Status(Phase.RUNNING, "Looking in Drive…")
                 val rootId = ensureRoot()
                 var count = 0
+                val failed = mutableListOf<String>()
                 suspend fun walk(folderId: String, path: List<String>) {
                     api.children(folderId).forEach { child ->
                         when {
                             child.isFolder -> walk(child.id, path + child.name)
-                            child.mimeType == DriveApi.MIME_PDF -> if (bringIn(child, path)) count++
+                            child.mimeType == DriveApi.MIME_PDF -> try {
+                                if (bringIn(child, path)) count++
+                            } catch (error: Exception) {
+                                // A damaged file costs only itself; a lost login or network stops here.
+                                if (error is kotlinx.coroutines.CancellationException ||
+                                    error is DriveAuth.ConsentRequiredException || error is java.io.InterruptedIOException ||
+                                    error is java.net.SocketException || error is java.net.UnknownHostException ||
+                                    error is com.google.android.gms.common.api.ApiException ||
+                                    (error is DriveApi.DriveHttpException && error.status != 404)
+                                ) throw error
+                                failed += child.name
+                            }
                         }
                     }
                 }
-                walk(rootId, emptyList())
-                _status.value = Status(Phase.IDLE)
+                // Manual restore starts in the screen's scope. File scans, parsing and temporary
+                // file cleanup must not block drawing or touch input.
+                withContext(Dispatchers.IO) { walk(rootId, emptyList()) }
+                _status.value = if (failed.isEmpty()) Status(Phase.IDLE)
+                else Status(Phase.ERROR, "Could not restore: ${failed.joinToString()}")
                 return count
             } catch (error: Exception) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is kotlinx.coroutines.CancellationException) {
+                    _status.value = Status()
+                    throw error
+                }
                 _status.value = Status(Phase.ERROR, describe(error))
                 throw error
             }
@@ -274,12 +323,17 @@ class DriveSync(
         val download = File(context.cacheDir, "drive-${UUID.randomUUID()}.pdf")
         try {
             api.download(file.id, download)
-            val parts = EditablePdf.read(download)
+            val parts = if (EditablePdf.hasPartMarker(download)) EditablePdf.read(download) else emptyList()
             val noteId = if (NoteRestorer.payloadOf(parts) != null) {
                 restorer.restore(parts, folderId, archived).noteId
             } else {
                 // A PDF someone dropped into the folder by hand: pages as backgrounds, ink on top.
-                PdfImporter(context, repo).import(android.net.Uri.fromFile(download), folderId)
+                val id = PdfImporter(context, repo).import(android.net.Uri.fromFile(download), folderId) { page, total ->
+                    _status.value = Status(Phase.RUNNING, "Restoring ${file.name} · $page of $total", page, total)
+                }
+                repo.rename(id, file.name.substringBeforeLast('.').ifBlank { "Imported PDF" })
+                if (archived) repo.setArchived(listOf(id), true)
+                id
             }
             val note = repo.getNote(noteId) ?: return false
             db.driveDao().upsertFile(
@@ -347,9 +401,15 @@ class DriveSync(
     }
 
     private fun describe(error: Throwable): String = when (error) {
+        is com.google.android.gms.common.api.ApiException -> when (error.statusCode) {
+            10 -> "Drive sign-in needs a Google Cloud Android OAuth client matching this app and signing key."
+            16, 12501 -> "Drive sign-in cancelled"
+            else -> error.message ?: "Google sign-in failed (${error.statusCode})"
+        }
         is DriveAuth.ConsentRequiredException -> "Google Drive needs you to log in again"
         is DriveApi.DriveHttpException -> when (error.status) {
-            401, 403 -> "Google Drive refused the request (${error.status}). Log in again."
+            401 -> "Google Drive needs you to reconnect"
+            403 -> error.message ?: "Google Drive denied permission"
             404 -> "Something is missing on Drive; it will be made again on the next sync."
             else -> error.message ?: "Drive error ${error.status}"
         }
@@ -370,6 +430,25 @@ class DriveSync(
         const val KIND_NOTE = "note"
         const val MIN_AUTO_INTERVAL_MS = 15 * 60_000L
         const val CHANGE_DEBOUNCE_MS = 30_000L
+
+        internal fun recoverMappings(
+            files: List<DriveApi.DriveFile>,
+            installId: String,
+            liveIds: Set<Long>,
+            folderIds: Map<String, String>,
+        ): List<DriveFileEntity> {
+            val keys = folderIds.entries.associate { (key, id) -> id to key }
+            return files.mapNotNull { file ->
+                val props = file.appProperties
+                if (file.trashed || file.mimeType != DriveApi.MIME_PDF ||
+                    props[PROP_KIND] != KIND_NOTE || props[PROP_INSTALL] != installId
+                ) return@mapNotNull null
+                val noteId = props[PROP_NOTE_ID]?.toLongOrNull()?.takeIf { it in liveIds } ?: return@mapNotNull null
+                val key = file.parents.firstNotNullOfOrNull { keys[it] } ?: return@mapNotNull null
+                val updated = props[PROP_UPDATED]?.toLongOrNull() ?: return@mapNotNull null
+                DriveFileEntity(noteId, file.id, key, file.name, updated, System.currentTimeMillis())
+            }.sortedByDescending { it.syncedUpdatedAt }.distinctBy { it.noteId }
+        }
 
         /** Parents before children, so a folder's Drive parent exists when it is made. */
         fun orderedFolders(folders: List<FolderEntity>): List<FolderEntity> {

@@ -25,6 +25,19 @@ class SyncPlannerTest {
         assertEquals(listOf(Action.Upload(1, "Note 1.pdf", "unfiled", null)), SyncPlanner.plan(notes, mappings))
     }
 
+    @Test fun lockingSuspendsNewAndExistingUploadsWithoutTrashingPreviousCopies() {
+        val locked = listOf(note(1, updatedAt = 20, folderId = 5), note(2))
+            .map { it.copy(locked = true) }
+        val existing = listOf(Mapping(1, "f1", "unfiled", "Previous.pdf", 10))
+        assertTrue(SyncPlanner.plan(locked, existing).isEmpty())
+        val unlocked = locked.map { it.copy(locked = false) }
+        assertEquals(
+            listOf(Action.Upload(1, "Note 1.pdf", "folder:5", "f1"), Action.Move(1, "f1", "unfiled", "folder:5"),
+                Action.Upload(2, "Note 2.pdf", "unfiled", null)),
+            SyncPlanner.plan(unlocked, existing),
+        )
+    }
+
     @Test fun anEditedNoteIsUploadedInPlace() {
         val notes = listOf(note(1, updatedAt = 20))
         val mappings = listOf(Mapping(1, "f1", "unfiled", "Note 1.pdf", syncedUpdatedAt = 10))
@@ -64,6 +77,29 @@ class SyncPlannerTest {
         assertEquals("Untitled.pdf", names[2])
         assertEquals("Untitled (3).pdf", names[4])
         assertEquals("A: b?.pdf".replace(":", "_").replace("?", "_"), SyncPlanner.fileNames(listOf(note(8, title = "A: b?"))).getValue(8))
+    }
+
+    @Test fun reconnectReusesOnlyOwnedLiveFilesInKnownFolders() {
+        fun file(id: String, noteId: Long, install: String = "here", modified: Long = 100L) =
+            DriveApi.DriveFile(
+                id, "$id.pdf", DriveApi.MIME_PDF, parents = listOf("parent"),
+                appProperties = mapOf(
+                    DriveSync.PROP_KIND to DriveSync.KIND_NOTE,
+                    DriveSync.PROP_INSTALL to install,
+                    DriveSync.PROP_NOTE_ID to noteId.toString(),
+                    DriveSync.PROP_UPDATED to modified.toString(),
+                ),
+            )
+
+        val files = listOf(
+            file("old", 1), file("latest", 1, modified = 150), file("other", 1, install = "elsewhere"),
+            file("missing", 2), file("removed", 3).copy(trashed = true),
+            file("moved", 4).copy(parents = listOf("unknown")),
+        )
+        val restored = DriveSync.recoverMappings(files, "here", setOf(1L, 3L, 4L), mapOf("unfiled" to "parent"))
+        assertEquals("latest", restored.single().fileId)
+        assertEquals("unfiled", restored.single().folderKey)
+        assertEquals(150L, restored.single().syncedUpdatedAt)
     }
 
     @Test fun driveQueriesEscapeQuotesAndBackslashes() {

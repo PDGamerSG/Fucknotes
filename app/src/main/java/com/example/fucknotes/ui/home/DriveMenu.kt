@@ -21,13 +21,13 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.common.AppMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -115,17 +115,24 @@ fun DriveAction(
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp),
             )
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        AppMenu(menu, onDismissRequest = { menu = false }) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Google Drive", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(email, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "Every collection is a folder in Drive, every note a PDF that opens back into the app.",
+                    "Unlocked notes sync as editable PDFs. Existing Drive copies stay accessible when a note is locked.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.widthIn(max = 280.dp).padding(top = 4.dp),
                 )
             }
             HorizontalDivider()
+            if (trouble) {
+                DropdownMenuItem(
+                    text = { Text("Reconnect Drive") },
+                    leadingIcon = { Icon(Icons.Outlined.CloudQueue, null) },
+                    onClick = { menu = false; onLogin() },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Sync now") },
                 leadingIcon = { Icon(Icons.Outlined.Sync, null) },
@@ -151,6 +158,7 @@ fun DriveAction(
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("Log out") },
+                enabled = !running,
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) },
                 onClick = { menu = false; onLogout() },
             )

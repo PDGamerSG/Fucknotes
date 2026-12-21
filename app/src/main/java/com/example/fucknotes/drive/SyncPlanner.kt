@@ -24,6 +24,7 @@ object SyncPlanner {
         val folderId: Long?,
         val archived: Boolean,
         val trashed: Boolean,
+        val locked: Boolean = false,
     ) {
         val folderKey: String get() = folderKey(folderId, archived)
     }
@@ -74,7 +75,8 @@ object SyncPlanner {
         val byId = mappings.associateBy { it.noteId }
         val live = notes.filter { !it.trashed }
 
-        live.forEach { note ->
+        // Keep the mapping while locked. Removing these from "live" would trash previous copies.
+        live.filterNot { it.locked }.forEach { note ->
             val name = names.getValue(note.id)
             val mapping = byId[note.id]
             val target = note.folderKey

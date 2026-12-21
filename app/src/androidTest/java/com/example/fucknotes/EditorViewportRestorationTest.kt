@@ -60,7 +60,7 @@ class EditorViewportRestorationTest {
         var zoom = 0f
         compose.runOnIdle {
             camera.goToPage(5, page)
-            camera.transformBy(1.5f, viewportCentre(camera), Offset(-50f, -40f))
+            camera.transformBy(1.5f, viewportCentre(camera), Offset(-50f, -700f))
             centre = camera.screenToWorld(viewportCentre(camera))
             zoom = camera.zoom
         }

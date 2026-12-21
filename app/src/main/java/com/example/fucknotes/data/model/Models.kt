@@ -89,12 +89,23 @@ enum class PenButton {
 enum class PenButtonAction(val label: String) {
     NONE("Do nothing"),
     TOGGLE_ERASER("Toggle eraser"),
+    HOLD_ERASER("Hold to erase"),
     UNDO("Undo"),
     REDO("Redo"),
     PEN("Pen"),
     MARKER("Marker"),
     HIGHLIGHTER("Highlighter"),
     PAN("Pan page"),
+    CYCLE_PEN_COLOR("Cycle pen color"),
+}
+
+/** Returns the next tray slot in the currently selected brush family, skipping pens put away. */
+fun nextPenColorIndex(pens: List<PenPreset>, selectedPen: Int, shown: (Int) -> Boolean = { true }): Int {
+    val current = pens.getOrNull(selectedPen) ?: return selectedPen
+    val candidates = pens.indices.filter { pens[it].tool == current.tool && (it == selectedPen || shown(it)) }
+    if (candidates.size < 2) return selectedPen
+    val position = candidates.indexOf(selectedPen).takeIf { it >= 0 } ?: 0
+    return candidates[(position + 1) % candidates.size]
 }
 
 /**

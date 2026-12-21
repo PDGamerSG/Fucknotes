@@ -169,11 +169,16 @@ class DriveApi(private val tokens: TokenSource) {
     suspend fun revoke(token: String) {
         runCatching {
             withContext(Dispatchers.IO) {
-                val connection = (URL("https://oauth2.googleapis.com/revoke?token=${enc(token)}").openConnection() as HttpURLConnection)
+                val connection = (URL("https://oauth2.googleapis.com/revoke").openConnection() as HttpURLConnection)
                 connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 connection.connectTimeout = CONNECT_TIMEOUT_MS
                 connection.readTimeout = READ_TIMEOUT_MS
-                try { connection.responseCode } finally { connection.disconnect() }
+                try {
+                    connection.outputStream.use { it.write("token=${enc(token)}".toByteArray()) }
+                    connection.responseCode
+                } finally { connection.disconnect() }
             }
         }
     }
@@ -226,9 +231,8 @@ class DriveApi(private val tokens: TokenSource) {
 
     private fun read(connection: HttpURLConnection): Response {
         val status = connection.responseCode
-        val bytes = runCatching {
-            (if (status in 200..299) connection.inputStream else connection.errorStream)?.use { it.readBytes() }
-        }.getOrNull() ?: ByteArray(0)
+        val bytes = (if (status in 200..299) connection.inputStream else connection.errorStream)
+            ?.use { it.readBytes() } ?: ByteArray(0)
         return Response(status, bytes, connection.headerFields.orEmpty())
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -79,26 +80,31 @@ fun HomeScreen(
     val pickDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.importDocument(it, onOpenNote) }
     }
+    val pickImageNote = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.createNoteFromImage(it, onOpenNote) }
+    }
     var exportTarget by remember { mutableStateOf<HomeExportTarget?>(null) }
+    val authenticate = com.example.fucknotes.lock.rememberNoteAuthentication()
+    val checkBackup = com.example.fucknotes.lock.rememberBackupAccess()
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val request = viewModel.pendingExport
         viewModel.pendingExport = null
-        if (uri != null && request != null) viewModel.saveExport(request, uri)
+        if (uri != null && request != null) viewModel.saveExport(request, uri, authenticate)
     }
     val saveZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val request = viewModel.pendingExport
         viewModel.pendingExport = null
-        if (uri != null && request != null) viewModel.saveExport(request, uri)
+        if (uri != null && request != null) viewModel.saveExport(request, uri, authenticate)
     }
     val saveFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val request = viewModel.pendingExport
         viewModel.pendingExport = null
-        if (uri != null && request != null) viewModel.saveExport(request, uri)
+        if (uri != null && request != null) viewModel.saveExport(request, uri, authenticate)
     }
 
     val createBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupManager.MIME)
-    ) { uri -> uri?.let(viewModel::backupTo) }
+    ) { uri -> if (uri != null) checkBackup("Export backup") { viewModel.backupTo(uri) } }
 
     // Google's account and consent sheet, when Drive is used for the first time.
     val driveConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -115,7 +121,15 @@ fun HomeScreen(
             onLogin = { viewModel.driveLogin { intent -> driveConsent.launch(IntentSenderRequest.Builder(intent).build()) } },
             onSyncNow = viewModel::driveSyncNow,
             onRestore = viewModel::driveRestore,
-            onOpenFolder = { viewModel.driveFolderUrl { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
+            onOpenFolder = {
+                viewModel.driveFolderUrl { url ->
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        scope.launch { snackbar.showSnackbar("Install Drive or a browser to open this folder") }
+                    }
+                }
+            },
             onAutoSync = viewModel::setDriveAutoSync,
             onLogout = viewModel::driveLogout,
         )
@@ -144,13 +158,15 @@ fun HomeScreen(
         when (action) {
             CreateAction.NEW_NOTEBOOK -> showNewNotebook = true
             CreateAction.IMPORT_PDF -> pickDocument.launch(arrayOf(CreateAction.MIME_PDF))
+            CreateAction.IMPORT_DOCX -> pickDocument.launch(arrayOf(CreateAction.MIME_DOCX))
             CreateAction.IMPORT_SLIDES -> pickDocument.launch(arrayOf(CreateAction.MIME_PPTX, CreateAction.MIME_PPT))
+            CreateAction.IMPORT_IMAGE -> pickImageNote.launch(arrayOf("image/*"))
 
             else -> action.noteType()?.let { viewModel.createNote(it, onOpenNote) }
         }
     }
 
-    val rail: @Composable (onCollapse: (() -> Unit)?) -> Unit = { onCollapse ->
+    val rail: @Composable (inDrawer: Boolean) -> Unit = { inDrawer ->
         HomeRail(
             state = state,
             expandedFolders = expandedFolders,
@@ -178,7 +194,15 @@ fun HomeScreen(
                 scope.launch { drawerState.close() }
                 onOpenSettings()
             },
-            onCollapse = onCollapse,
+            collapsed = !inDrawer && state.settings.homeSidebarCollapsed,
+            inDrawer = inDrawer,
+            onToggleSidebar = {
+                if (inDrawer) {
+                    scope.launch { drawerState.close() }
+                } else {
+                    viewModel.setHomeSidebarCollapsed(!state.settings.homeSidebarCollapsed)
+                }
+            },
         )
     }
 
@@ -209,7 +233,7 @@ fun HomeScreen(
 
         if (wide) {
             Row(Modifier.fillMaxSize()) {
-                rail(null)
+                rail(false)
                 Box(
                     Modifier
                         .weight(1f)
@@ -221,7 +245,7 @@ fun HomeScreen(
                 drawerState = drawerState,
                 drawerContent = {
                     ModalDrawerSheet(drawerContainerColor = MaterialTheme.brand.railTop) {
-                        rail { scope.launch { drawerState.close() } }
+                        rail(true)
                     }
                 },
                 content = sheet,
@@ -307,6 +331,7 @@ fun HomeScreen(
         com.example.fucknotes.ui.components.ProgressDialog(
             title = if (state.progress?.contains("slide", ignoreCase = true) == true || state.progress?.contains("presentation", ignoreCase = true) == true) "Importing presentation"
             else if (state.progress?.contains("Export", ignoreCase = true) == true || state.progress?.contains("PDFs", ignoreCase = true) == true) "Exporting"
+            else if (state.progress?.contains("PDF") == true) "Importing PDF"
             else "Importing",
             message = state.progress,
         )
@@ -334,6 +359,22 @@ private fun HomeSheet(
 ) {
     var cornerCreateMenu by remember { mutableStateOf(false) }
 
+    val authenticate = com.example.fucknotes.lock.rememberNoteAuthentication()
+    val single = state.selection.singleOrNull()?.let { id -> state.notes.find { it.id == id } }
+    val hasLocked = state.inSelectionMode && state.notes.any { it.locked && it.id in state.selection }
+    fun protect(action: () -> Unit) {
+        if (hasLocked) authenticate("Locked note", "Verify your identity to change locked notes", action)
+        else action()
+    }
+    var renameId by remember { mutableStateOf<Long?>(null) }
+    if (single != null && renameId == single.id) {
+        com.example.fucknotes.ui.editor.RenameDialog(
+            current = single.title,
+            onDismiss = { renameId = null },
+            onConfirm = { viewModel.renameNote(single.id, it); renameId = null },
+        )
+    }
+
     // The activity's Surface already paints the sheet colour; painting it twice more here was
     // two extra full-screen fills per frame on a 3200 px panel.
     Scaffold(
@@ -343,15 +384,24 @@ private fun HomeSheet(
             if (state.inSelectionMode) {
                 SelectionBar(
                     count = state.selection.size,
+                    locked = single?.locked == true,
+                    onRename = { protect { renameId = single?.id } },
+                    onToggleLock = {
+                        if (single != null) authenticate(
+                            if (single.locked) "Remove note lock" else "Lock note",
+                            if (single.locked) "Allow access without verifying your identity"
+                            else "Require device unlock to open. Drive sync pauses for this note. Existing copies stay in Drive.",
+                        ) { viewModel.setNoteLocked(single.id, !single.locked) }
+                    },
                     archived = state.scope == Scope.Archive,
                     onClose = viewModel::clearSelection,
                     onExport = onExportSelected,
                     onArchive = { viewModel.archiveSelected(state.scope != Scope.Archive) },
                     onColor = onColour,
                     onMove = onMove,
-                    onDuplicate = viewModel::duplicateSelected,
-                    onMerge = { viewModel.mergeSelected(onOpenNote) },
-                    onDelete = viewModel::trashSelected,
+                    onDuplicate = { protect { viewModel.duplicateSelected() } },
+                    onMerge = { protect { viewModel.mergeSelected(onOpenNote) } },
+                    onDelete = { protect { viewModel.trashSelected() } },
                     onSelectAll = { viewModel.selectAll(state.notes.map { it.id }) },
                 )
             } else {

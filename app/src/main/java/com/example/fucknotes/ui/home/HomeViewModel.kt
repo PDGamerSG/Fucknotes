@@ -1,6 +1,7 @@
 package com.example.fucknotes.ui.home
 
 import android.app.Application
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,8 @@ import com.example.fucknotes.data.model.SortOrder
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.export.NoteExporter
+import com.example.fucknotes.media.DocumentImporter
+import com.example.fucknotes.media.DocumentType
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.reminder.ReminderScheduler
 import com.example.fucknotes.ui.editor.tabs.OpenTabs
@@ -103,12 +106,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val selection = MutableStateFlow<Set<Long>>(emptySet())
 
     private val notesFlow = combine(scope, settingsRepo.settings) { s, settings -> s to settings.sort }
+        .distinctUntilChanged()
         .flatMapLatest { (s, sort) ->
             when (s) {
-                Scope.All -> repo.observeNotes(null, inFolderView = false, archived = false, sort = sort)
-                Scope.Archive -> repo.observeNotes(null, inFolderView = false, archived = true, sort = sort)
-                Scope.Unfiled -> repo.observeNotes(null, inFolderView = true, archived = false, sort = sort)
-                is Scope.Folder -> repo.observeNotes(s.id, inFolderView = true, archived = false, sort = sort)
+                Scope.All -> repo.observeShelf(null, inFolderView = false, archived = false, sort = sort)
+                Scope.Archive -> repo.observeShelf(null, inFolderView = false, archived = true, sort = sort)
+                Scope.Unfiled -> repo.observeShelf(null, inFolderView = true, archived = false, sort = sort)
+                is Scope.Folder -> repo.observeShelf(s.id, inFolderView = true, archived = false, sort = sort)
                 is Scope.Tag -> repo.observeNotesForTag(s.id)
                 is Scope.Search -> if (s.query.isBlank()) flowOf(emptyList()) else repo.search(s.query)
             }
@@ -266,14 +270,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun shareIntentFor(file: File, mime: String) = exporter.shareIntent(file, mime)
 
     private fun exportPdf(notes: List<NoteEntity>, onReady: (File, String) -> Unit) = viewModelScope.launch {
+        if (notes.any { it.locked }) {
+            _message.value = "Open locked notes individually to share them"
+            return@launch
+        }
         if (notes.isEmpty()) {
             _message.value = "There are no notes to export"
             return@launch
         }
         val appDark = state.value.settings.darkReader
-        runCatching { exporter.exportAll(notes, ExportFormat.PDF) { it.appearance.isDark(appDark) } }
-            .onSuccess { onReady(it, ExportFormat.PDF.mime) }
-            .onFailure { _message.value = "Export failed: ${it.message}" }
+        if (progress.value != null) return@launch
+        progress.value = "Preparing PDFs…"
+        try {
+            val fullNotes = notes.map { requireNotNull(repo.getNote(it.id)) }
+            require(fullNotes.none { it.locked }) { "Open locked notes individually to share them" }
+            val file = exporter.exportAll(fullNotes, ExportFormat.PDF, { progress.value = it }) { it.appearance.isDark(appDark) }
+            onReady(file, ExportFormat.PDF.mime)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            _message.value = "Export failed: ${error.message}"
+        } finally { progress.value = null }
     }
 
     /** The folder a new note should land in: the one being viewed, or none. */
@@ -283,6 +299,21 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun suggestedNotebookTitle(): String {
         val used = state.value.notes.count { it.type == NoteType.NOTEBOOK }
         return "Untitled Notebook ${used + 1}"
+    }
+
+    fun renameNote(id: Long, name: String) = viewModelScope.launch {
+        val title = name.trim()
+        if (title.isEmpty()) return@launch
+        repo.rename(id, title)
+        OpenTabs.rename(id, title)
+        clearSelection()
+    }
+
+    fun setNoteLocked(id: Long, locked: Boolean) = viewModelScope.launch {
+        repo.setLocked(listOf(id), locked)
+        clearSelection()
+        _message.value = if (locked) "Note locked. Existing exports and Drive copies stay accessible."
+            else "Note lock removed"
     }
 
     fun trashSelected() = withSelection { ids ->
@@ -332,7 +363,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Imports a PDF or a PowerPoint deck as a notebook.
+     * Imports Word as editable text and PDFs or PowerPoint decks as notebooks.
      *
      * A deck is converted to a PDF first and then takes the same path, so both arrive as pages
      * with editable ink above them. The kind is decided from the document's type and name.
@@ -341,21 +372,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (progress.value != null) return@launch
         val app = getApplication<Application>()
         val folder = currentFolderId()
-        val slides = DocumentKind.of(app, uri) == DocumentKind.SLIDES
-        progress.value = if (slides) "Opening presentation…" else "Opening PDF…"
+        progress.value = "Opening document…"
+        var label = "Document"
         try {
-            val id = if (slides) {
-                com.example.fucknotes.media.PptxImporter(app, repo).import(uri, folder) { progress.value = it }
-            } else {
-                com.example.fucknotes.media.PdfImporter(app, repo).import(uri, folder) { page, total ->
-                    progress.value = "Importing page $page of $total…"
-                }
-            }
+            val importer = DocumentImporter(app, repo)
+            // Some pickers omit both the MIME type and the extension. Preserve the PDF fallback.
+            val kind = importer.detect(uri) ?: DocumentType.Kind.PDF
+            label = kind.label.replaceFirstChar { it.uppercase() }
+            val id = importer.import(uri, kind, folder) { progress.value = it }
             onCreated(id)
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
-            _message.value = if (slides) "Presentation import failed: ${error.message ?: "The file may be damaged"}"
-            else "PDF import failed: ${error.message ?: "The file may be damaged or password protected"}"
+            _message.value = "$label import failed: ${error.message ?: "The file may be damaged or password protected"}"
         } finally { progress.value = null }
     }
 
@@ -367,16 +395,28 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             noteIds = notes.map { it.id })
     }
 
-    fun saveExport(request: HomeExportRequest, destination: Uri) = viewModelScope.launch {
+    fun saveExport(
+        request: HomeExportRequest,
+        destination: Uri,
+        authenticate: (String, String, () -> Unit) -> Unit,
+        authorized: Boolean = false,
+    ): kotlinx.coroutines.Job = viewModelScope.launch {
         if (progress.value != null) return@launch
         progress.value = "Preparing PDFs…"
         try {
             val target = request.target
             val notes = target.folderId?.let { repo.notesInFolderTree(it) }
                 ?: target.noteIds.mapNotNull { repo.getNote(it) }
+            if (!authorized && notes.any { it.locked }) {
+                authenticate("Export locked notes", "The exported files will be readable without unlocking") {
+                    saveExport(request, destination, authenticate, authorized = true)
+                }
+                return@launch
+            }
             com.example.fucknotes.export.FolderExporter(getApplication(), exporter, state.value.settings.editablePdfExports).save(
                 notes, state.value.folders, target.folderId, target.title, request.mode, destination,
                 dark = { it.appearance.isDark(state.value.settings.darkReader) },
+                onStage = { progress.value = it },
             ) { done, total -> progress.value = "Exporting note $done of $total…" }
             _message.value = "Saved ${notes.size} ${if (notes.size == 1) "note" else "notes"}"
         } catch (error: Exception) {
@@ -434,6 +474,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     // ---- preferences -------------------------------------------------------
 
     fun setLayout(mode: LayoutMode) = viewModelScope.launch { settingsRepo.setLayout(mode) }
+
+    fun setHomeSidebarCollapsed(collapsed: Boolean) = viewModelScope.launch {
+        settingsRepo.setHomeSidebarCollapsed(collapsed)
+    }
 
     fun setSort(order: SortOrder) = viewModelScope.launch { settingsRepo.setSort(order) }
 
@@ -499,28 +543,5 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_FOLDER_DEPTH = 3
-    }
-}
-
-/** What an incoming document is, from its declared type first and its name second. */
-enum class DocumentKind {
-    PDF, SLIDES;
-
-    companion object {
-        /** From the picker: anything that is not a deck is tried as a PDF. */
-        fun of(context: android.content.Context, uri: Uri): DocumentKind = detect(context, uri, null) ?: PDF
-
-        /**
-         * From another app: the type it declared, the provider's type, and the file name, in
-         * that order; null when none of them names a document this app can open.
-         */
-        fun detect(context: android.content.Context, uri: Uri, declaredType: String?): DocumentKind? {
-            val name = MediaStore.displayName(context, uri)
-            val providerType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-            val kind = com.example.fucknotes.media.DocumentType.kindOf(declaredType, name)
-                ?: com.example.fucknotes.media.DocumentType.kindOf(providerType, uri.path)
-                ?: return null
-            return if (kind == com.example.fucknotes.media.DocumentType.Kind.SLIDES) SLIDES else PDF
-        }
     }
 }

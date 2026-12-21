@@ -10,6 +10,14 @@ import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+// Home and the split picker never draw vector ink. Keep large ink strings out of SQLite's
+// sort buffers and out of the Compose state retained by the shelf.
+private const val SHELF_COLUMNS = """id, title, body, type, checklistJson,
+    CASE WHEN :includeInk THEN drawingJson ELSE '' END AS drawingJson,
+    folderId, colorArgb, paperStyle, lineColorArgb, lineSpacingDp, pageFormat, pageCount,
+    pagesExplicitlyCreated, pinned, archived, locked, deletedAt, reminderAt, createdAt,
+    updatedAt, position, appearance"""
+
 @Dao
 interface NoteDao {
 
@@ -21,7 +29,7 @@ interface NoteDao {
      */
     @Query(
         """
-        SELECT * FROM notes
+        SELECT $SHELF_COLUMNS FROM notes
         WHERE deletedAt IS NULL
           AND archived = :archived
           AND (:filterFolder = 0 OR folderId IS :folderId)
@@ -41,7 +49,27 @@ interface NoteDao {
         filterFolder: Boolean,
         folderId: Long?,
         sort: String,
+        includeInk: Boolean = true,
     ): Flow<List<NoteEntity>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND locked = 1)")
+    fun observeLocked(id: Long): Flow<Boolean>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND locked = 1)")
+    suspend fun isLocked(id: Long): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE locked = 1)")
+    suspend fun hasLockedNotes(): Boolean
+
+    /** A picture or label changed: the note itself did not, but Drive has to see an edit. */
+    @Query("UPDATE notes SET updatedAt = :now WHERE id = :id")
+    suspend fun touch(id: Long, now: Long)
+
+    @Query("UPDATE notes SET title = :title, updatedAt = :now WHERE id = :id")
+    suspend fun rename(id: Long, title: String, now: Long)
+
+    @Query("SELECT title FROM notes WHERE id = :id AND deletedAt IS NULL")
+    suspend fun tabTitle(id: Long): String?
 
     @Query("SELECT * FROM notes WHERE id = :id")
     fun observeNote(id: Long): Flow<NoteEntity?>
@@ -53,7 +81,7 @@ interface NoteDao {
         """
         SELECT * FROM notes
         WHERE deletedAt IS NULL
-          AND (title LIKE '%' || :query || '%' OR body LIKE '%' || :query || '%')
+          AND (title LIKE '%' || :query || '%' OR (locked = 0 AND body LIKE '%' || :query || '%'))
         ORDER BY pinned DESC, updatedAt DESC
         """
     )
@@ -290,6 +318,9 @@ interface AttachmentDao {
     @Upsert
     suspend fun upsertAll(attachments: List<AttachmentEntity>)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM attachments WHERE path = :path)")
+    suspend fun referencesPath(path: String): Boolean
+
     @Query("DELETE FROM attachments WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -299,9 +330,18 @@ interface AttachmentDao {
 }
 
 
+/** Avoid loading all of the shelf's ink on every background sync. */
+data class DriveNoteSummary(
+    val id: Long, val title: String, val updatedAt: Long, val folderId: Long?,
+    val archived: Boolean, val deletedAt: Long?, val locked: Boolean,
+)
+
 /** Drive sync bookkeeping. Rows exist only while an account is connected. */
 @Dao
 interface DriveDao {
+    @Query("SELECT id, title, updatedAt, folderId, archived, deletedAt, locked FROM notes")
+    suspend fun summaries(): List<DriveNoteSummary>
+
     @Query("SELECT * FROM drive_files")
     suspend fun allFiles(): List<DriveFileEntity>
 

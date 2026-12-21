@@ -8,6 +8,7 @@ import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.media.ImageParts
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -28,9 +29,10 @@ class EditableNotes(
             val images = mutableListOf<NotePayload.ImageRef>()
             val parts = mutableListOf<EditablePdf.Part>()
             attachments.filter { it.type == AttachmentType.IMAGE }.forEachIndexed { index, attachment ->
+                coroutineContext.ensureActive()
                 val encoded = ImageParts.encode(File(attachment.path)) ?: return@forEachIndexed
                 val name = "image-${String.format(java.util.Locale.ROOT, "%04d", index + 1)}.${encoded.extension}"
-                parts += EditablePdf.Part(name, encoded.bytes)
+                parts += EditablePdf.Part(name, encoded.load)
                 images += NotePayload.ImageRef(
                     part = name, pageIndex = attachment.pageIndex,
                     x = attachment.pageX, y = attachment.pageY, width = attachment.pageWidth, height = attachment.pageHeight,

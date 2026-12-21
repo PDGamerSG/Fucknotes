@@ -38,7 +38,7 @@ fun PenGlyph(
     highlighter: Boolean = false,
     /** Show the pen as it will write on a night page, so a black pen reads as the off-white it draws. */
     darkReader: Boolean = false,
-    /** The touch target; the swatch inside keeps its size. */
+    /** The touch target; the swatch inside keeps its proportion to it. */
     size: androidx.compose.ui.unit.Dp = 48.dp,
 ) {
     val color = Color(if (darkReader) darkReaderArgb(pen.colorArgb, pen.tool) else pen.colorArgb)
@@ -52,20 +52,20 @@ fun PenGlyph(
         // so a dark pen still reads against a light ring and a light pen against the bar.
         if (active) Box(
             Modifier
-                .size(38.dp)
+                .size(size * (38f / 48f))
                 .border(2.dp, scheme.onSurface, CircleShape)
                 .padding(2.dp)
                 .border(2.dp, MaterialTheme.brand.chrome, CircleShape),
         )
-        Box(Modifier.size(30.dp).background(color, CircleShape)
+        Box(Modifier.size(size * (30f / 48f)).background(color, CircleShape)
             .border(1.dp, if (active) Color.Transparent else scheme.outlineVariant, CircleShape),
             contentAlignment = Alignment.Center) {
-            if (active) Icon(Icons.Filled.Check, null, Modifier.size(16.dp),
+            if (active) Icon(Icons.Filled.Check, null, Modifier.size(size / 3),
                 tint = if (color.luminance() > 0.45f) Color(0xFF182332) else Color.White)
             else if (highlighter) Icon(
                 Icons.Outlined.BorderColor,
                 contentDescription = null,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(size * (14f / 48f)),
                 tint = if (color.luminance() > 0.45f) Color(0xFF182332) else Color.White,
             )
         }

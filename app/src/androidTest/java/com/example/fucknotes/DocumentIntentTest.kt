@@ -31,6 +31,10 @@ class DocumentIntentTest {
     }
 
     @Test fun theAppIsOfferedForEveryDocumentShape() {
+        val word = Uri.parse("content://com.example.provider/document/study.docx")
+        assertTrue("docx", offered(view(word, DocumentType.MIME_DOCX)))
+        assertTrue("docx by name", offered(view(word, "application/octet-stream")))
+        assertTrue("share docx", offered(Intent(Intent.ACTION_SEND).setType(DocumentType.MIME_DOCX).putExtra(Intent.EXTRA_STREAM, word)))
         assertTrue("pdf", offered(view(pdf, DocumentType.MIME_PDF)))
         assertTrue("pptx", offered(view(document, DocumentType.MIME_PPTX)))
         assertTrue("legacy ppt type", offered(view(document, DocumentType.MIME_PPT)))

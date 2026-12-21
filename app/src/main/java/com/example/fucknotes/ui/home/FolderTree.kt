@@ -8,10 +8,10 @@ import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.example.fucknotes.ui.common.AppMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +65,7 @@ fun FolderTree(
                 onLongClick = { menu = true },
                 onMore = { menu = true },
             )
-            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            AppMenu(menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
                     text = { Text("Export PDFs") },
                     leadingIcon = { Icon(Icons.Outlined.FileDownload, null) },
