@@ -28,6 +28,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation("org.jetbrains.compose.ui:ui-test-junit4:1.13.0")
     for (module in listOf("storage", "strokes", "nativeloader", "brush", "geometry")) {
         testImplementation("androidx.ink:ink-$module-jvm:1.1.0-alpha14")
     }
