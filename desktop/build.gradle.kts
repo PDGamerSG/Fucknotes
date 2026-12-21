@@ -1,0 +1,91 @@
+import java.util.Properties
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    id("org.jetbrains.compose") version "1.13.0"
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+dependencies {
+    implementation(project(":sync"))
+    implementation("org.jetbrains.compose.desktop:desktop-jvm:1.13.0")
+    implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+    implementation("org.jetbrains.compose.material3:material3:1.13.0")
+    implementation("com.github.javakeyring:java-keyring:1.0.4")
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    for (module in listOf("storage", "strokes", "nativeloader", "brush", "geometry")) {
+        testImplementation("androidx.ink:ink-$module-jvm:1.1.0-alpha14")
+    }
+}
+
+val localProperties = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText.map { text -> Properties().apply { load(text.reader()) } }.orElse(Properties())
+fun googleSetting(property: String, variable: String) = providers.environmentVariable(variable)
+    .orElse(providers.gradleProperty(property))
+    .orElse(localProperties.map { it.getProperty(property, "") })
+
+val googleId = googleSetting("google.desktop.clientId", "FUCKNOTES_GOOGLE_CLIENT_ID")
+val googleSecret = googleSetting("google.desktop.clientSecret", "FUCKNOTES_GOOGLE_CLIENT_SECRET")
+val googleResources = layout.buildDirectory.dir("generated/oauth")
+
+val generateGoogleClient by tasks.registering {
+    // Treat the generated resource as local build output.
+    outputs.dir(googleResources)
+    doNotTrackState("Contains locally supplied Google client credentials")
+    doLast {
+        val resource = googleResources.get().file("google-desktop.properties").asFile
+        resource.parentFile.mkdirs()
+        resource.outputStream().use { output ->
+            Properties().apply {
+                setProperty("clientId", googleId.get())
+                setProperty("clientSecret", googleSecret.get())
+            }.store(output, null)
+        }
+    }
+}
+sourceSets.main { resources.srcDir(googleResources) }
+tasks.processResources {
+    dependsOn(generateGoogleClient)
+    from("icons/fucknotes.png")
+    outputs.doNotCacheIf("Contains Google client configuration") { true }
+}
+tasks.jar { outputs.doNotCacheIf("Contains Google client configuration") { true } }
+
+compose.desktop {
+    application {
+        mainClass = "com.example.fucknotes.desktop.MainKt"
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
+        }
+        nativeDistributions {
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            packageName = "Fucknotes"
+            packageVersion = "1.2.1"
+            description = "Read the notes synced from your phone or tablet"
+            modules("java.net.http", "jdk.httpserver", "jdk.security.auth", "jdk.crypto.ec", "jdk.unsupported")
+            macOS {
+                bundleID = "com.example.fucknotes.desktop"
+                iconFile.set(project.file("icons/fucknotes.icns"))
+            }
+            windows { iconFile.set(project.file("icons/fucknotes.ico")) }
+            linux { iconFile.set(project.file("icons/fucknotes.png")) }
+        }
+    }
+}
+
+tasks.register<JavaExec>("screenshots") {
+    group = "verification"
+    description = "Render the sample desktop library off-screen"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.ScreenshotsKt"
+    systemProperty("java.awt.headless", "true")
+    args(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+}
