@@ -287,13 +287,18 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
 
     /** Only the selection moves. */
     fun select(next: EditState, keepColumn: Boolean = false, reveal: Boolean = true) {
+        // The pages can be a moment behind the document, and a click on them then name a paragraph that is gone.
+        if (document.locate(next.selection.anchor.block) == null || document.locate(next.caret.block) == null) return
         history.select(next)
         val kept = column
         show(next, changed = false, reveal)
         if (keepColumn) column = kept
     }
 
-    fun select(selection: DocSelection, reveal: Boolean = true) = select(EditState(state.document, selection), reveal = reveal)
+    fun select(selection: DocSelection, reveal: Boolean = true) {
+        fun within(at: DocPosition) = at.copy(offset = at.offset.coerceAtMost(document.locate(at.block)?.block?.length ?: 0))
+        select(EditState(state.document, DocSelection(within(selection.anchor), within(selection.focus))), reveal = reveal)
+    }
 
     private fun show(next: EditState, changed: Boolean, reveal: Boolean = true) {
         state = next
@@ -551,7 +556,6 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
             is DocumentCommand.SetHeaderFooter -> setMargins(command)
             is DocumentCommand.EditArea -> editArea(command.area)
             is DocumentCommand.Replace -> replace(command)
-            else -> Unit
         }
     }
 

@@ -278,8 +278,9 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
     private suspend fun AwaitPointerEventScope.pull(frame: PictureFrame, grip: Grip, free: Boolean) {
         var next: ImageBlock? = null
         follow { change, event ->
-            next = frame.pulled(grip, change.position, frame.width / frame.block.width.coerceAtLeast(1f), editing.document.setup.contentWidth, free || event.keyboardModifiers.isShiftPressed)
-            dragging = Dragging.Reshape(next!!, frame)
+            val pulled = frame.pulled(grip, change.position, frame.width / frame.block.width.coerceAtLeast(1f), editing.document.setup.contentWidth, free || event.keyboardModifiers.isShiftPressed)
+            next = pulled
+            dragging = Dragging.Reshape(pulled, frame)
         }
         dragging = null
         next?.let { editing.commit(editing.state.updateImage(it)) }

@@ -47,7 +47,7 @@ internal class LayoutEngine(val set: Typesetter) {
             fill(paginator, cursor, pages, starts, stop) { false }.also { cursor = it }
             return result()
         }
-        val before = old!!.document.blocks
+        val before = old.document.blocks
         var same = 0
         while (same < blocks.size && same < before.size && blocks[same] === before[same]) same++
         if (same == blocks.size && same == before.size) {
