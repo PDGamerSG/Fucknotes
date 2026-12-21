@@ -15,7 +15,7 @@ A variable file needs its weight set through the `wght` axis: the default of Fig
 | Abril Fatface | Poster serif | 0.06 MB | OFL 1.1 | [ofl/abrilfatface](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/abrilfatface) |
 | Architects Daughter | Handwriting | 0.04 MB | OFL 1.1 | [ofl/architectsdaughter](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/architectsdaughter) |
 | Arimo | Metric twin of Arial | 0.99 MB | OFL 1.1 | [ofl/arimo](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/arimo) |
-| Atkinson Hyperlegible Next | Made for low vision | 0.23 MB | OFL 1.1 | [ofl/atkinsonhyperlegiblenext](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/atkinsonhyperlegiblenext) |
+| Atkinson Hyperlegible Next | Made for low vision, stands in for Aptos | 0.23 MB | OFL 1.1 | [ofl/atkinsonhyperlegiblenext](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/atkinsonhyperlegiblenext) |
 | Bebas Neue | All-caps headline | 0.06 MB | OFL 1.1 | [ofl/bebasneue](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/bebasneue) |
 | Caladea | Metric twin of Cambria | 0.32 MB | OFL 1.1 | [ofl/caladea](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/caladea) |
 | Carlito | Metric twin of Calibri; the default text font | 2.61 MB | OFL 1.1 | [ofl/carlito](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/carlito) |
@@ -25,9 +25,9 @@ A variable file needs its weight set through the `wght` axis: the default of Fig
 | Cousine | Metric twin of Courier New | 1.15 MB | OFL 1.1 | [ofl/cousine](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cousine) |
 | Dancing Script | Script | 0.13 MB | OFL 1.1 | [ofl/dancingscript](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/dancingscript) |
 | DM Serif Display | Display serif | 0.14 MB | OFL 1.1 | [ofl/dmserifdisplay](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/dmserifdisplay) |
-| Figtree | Friendly geometric sans | 0.12 MB | OFL 1.1 | [ofl/figtree](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/figtree) |
+| Figtree | Friendly geometric sans, stands in for Segoe UI | 0.12 MB | OFL 1.1 | [ofl/figtree](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/figtree) |
 | Gelasio | Metric twin of Georgia | 0.33 MB | OFL 1.1 | [ofl/gelasio](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/gelasio) |
-| Inter | Modern sans, stands in for Aptos and Segoe UI | 1.70 MB | OFL 1.1 | [ofl/inter](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/inter) |
+| Inter | Modern sans, stands in for Verdana, Roboto and Open Sans | 1.70 MB | OFL 1.1 | [ofl/inter](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/inter) |
 | JetBrains Mono | Code | 0.36 MB | OFL 1.1 | [ofl/jetbrainsmono](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/jetbrainsmono) |
 | Kalam | Handwriting, Latin and Devanagari | 0.85 MB | OFL 1.1 | [ofl/kalam](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/kalam) |
 | Libre Baskerville | Book serif, stands in for Baskerville | 0.32 MB | OFL 1.1 | [ofl/librebaskerville](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/librebaskerville) |
