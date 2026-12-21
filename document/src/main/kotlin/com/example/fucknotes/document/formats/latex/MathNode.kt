@@ -24,7 +24,8 @@ internal sealed interface MathNode {
 /** The formula uses something this app cannot turn into a Word equation. */
 internal class UnsupportedMath(what: String) : Exception(what)
 
-internal object MathSymbols {
+/** Every command the app knows by name. The page draws equations from the same tables, so what shows there can also go to Word. */
+object MathSymbols {
     /** Command to character. Where two commands share a character, the first is the one written back. */
     val byCommand: Map<String, String> = """
         alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ

@@ -151,6 +151,8 @@ internal class LatexParser(private val source: String) {
         MathSymbols.spaces[name]?.let { return Symbol(it) }
         if (name in MathSymbols.functions) return Symbol(name, "operatorname")
         if (name in MathSymbols.accents || name in MathSymbols.bars) return Accent(name, argument())
+        if (name == "overrightarrow") return Accent("vec", argument())
+        if (name == "bm") return face("boldsymbol")
         if (name in MathSymbols.faces) return face(name)
         return when (name) {
             "frac", "dfrac", "tfrac", "cfrac" -> Fraction(argument(), argument())
@@ -174,8 +176,10 @@ internal class LatexParser(private val source: String) {
             "overset", "stackrel" -> { val over = argument(); Limits(argument(), null, over) }
             "underset" -> { val under = argument(); Limits(argument(), under, null) }
             "{", "}", "%", "$", "&", "#", "_" -> Symbol(name)
+            "lbrace" -> Symbol("{")
+            "rbrace" -> Symbol("}")
             "|" -> Symbol("‖")
-            "displaystyle", "textstyle", "scriptstyle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "middle", "limits", "nolimits" -> Row(emptyList())
+            "nonumber", "displaystyle", "textstyle", "scriptstyle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "middle", "limits", "nolimits" -> Row(emptyList())
             else -> fail("\\$name")
         }
     }
@@ -206,6 +210,8 @@ internal class LatexParser(private val source: String) {
         val name = command()
         return when (name) {
             "{", "}" -> name
+            "lbrace" -> "{"
+            "rbrace" -> "}"
             "|" -> "‖"
             else -> MathSymbols.byCommand[name] ?: fail("\\$name")
         }
