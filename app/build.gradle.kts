@@ -50,6 +50,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    // The document editor is one source folder compiled into this app and the desktop app.
+    sourceSets.getByName("main") {
+        java.srcDir(rootProject.file("document-ui/src"))
+        assets.srcDir(rootProject.file("document-ui/fonts"))
+    }
     // Exported Room schemas ride along with the instrumentation APK so migrations can be run
     // against a database built from an older version.
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
@@ -78,6 +83,7 @@ tasks.matching { it.name == "mergeDebugAndroidTestAssets" }.configureEach {
 
 dependencies {
     implementation(project(":sync"))
+    implementation(project(":document"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

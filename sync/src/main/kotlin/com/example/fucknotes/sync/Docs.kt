@@ -1,5 +1,7 @@
 package com.example.fucknotes.sync
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
@@ -36,11 +38,12 @@ data class FolderDoc(
 }
 
 /** Enum-like fields hold the Android enum constant names; readers fall back on unknown values. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class NoteDoc(
     override val uid: String,
     val title: String = "",
-    /** TEXT, CHECKLIST, DRAWING (endless canvas) or NOTEBOOK. */
+    /** TEXT, CHECKLIST, DRAWING (endless canvas), NOTEBOOK or DOCUMENT. */
     val type: String = "TEXT",
     val body: String = "",
     val checklistJson: String = "",
@@ -54,6 +57,11 @@ data class NoteDoc(
     val pagesExplicitlyCreated: Boolean = false,
     val appearance: String = "FOLLOW",
     val media: List<MediaRef> = emptyList(),
+    /**
+     * A DOCUMENT's `RichDocument`; its words are also in [body]. Left out of the JSON while blank,
+     * so every other note keeps the hash it had before documents existed.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val documentJson: String = "",
     // From here on: where the note sits, not what is written in it.
     val folderUid: String? = null,
     val pinned: Boolean = false,
@@ -142,12 +150,15 @@ data class Revision(
 
     val doc: Doc? get() = note ?: folder
 
+    /** Builds from before documents would open one as its bare words and save it back that way. */
+    private val needs: Int get() = if (note?.type == "DOCUMENT") FORMAT else 1
+
     fun encode(): ByteArray = ByteArrayOutputStream().also { out ->
-        GZIPOutputStream(out).use { it.write(syncJson.encodeToString(this).toByteArray()) }
+        GZIPOutputStream(out).use { it.write(syncJson.encodeToString(copy(format = needs)).toByteArray()) }
     }.toByteArray()
 
     companion object {
-        const val FORMAT = 1
+        const val FORMAT = 2
         const val MAX_ANCESTORS = 40
 
         fun decode(bytes: ByteArray): Revision {

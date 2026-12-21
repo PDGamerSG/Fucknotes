@@ -294,7 +294,8 @@ private fun FolderEntity.stamp() = "$updatedAt:$createdAt:$parentId:$colorArgb:$
 private fun NoteEntity.toDoc(uid: String, folderUid: String?, tags: List<String>, media: List<MediaRef>) =
     NoteDoc(uid, title, type.name, body, checklistJson, drawingJson, paperStyle.name, colorArgb,
         lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, appearance.name,
-        media, folderUid, pinned, archived, locked, deletedAt, reminderAt, position, tags, createdAt, updatedAt)
+        media, folderUid = folderUid, pinned = pinned, archived = archived, locked = locked, deletedAt = deletedAt,
+        reminderAt = reminderAt, position = position, tags = tags, createdAt = createdAt, updatedAt = updatedAt)
 
 private fun NoteDoc.toEntity(id: Long, folderId: Long?) = NoteEntity(
     id = id, title = title, body = body, type = enumOr(type, NoteType.TEXT),

@@ -12,8 +12,15 @@ kotlin {
     jvmToolchain(21)
 }
 
+// The document editor is one source folder compiled into this app and the Android app.
+sourceSets.main {
+    kotlin.srcDir(rootProject.file("document-ui/src"))
+    resources.srcDir(rootProject.file("document-ui/fonts"))
+}
+
 dependencies {
     implementation(project(":sync"))
+    implementation(project(":document"))
     implementation("org.jetbrains.compose.desktop:desktop-jvm:1.13.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.compose.material3:material3:1.13.0")

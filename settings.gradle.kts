@@ -26,3 +26,4 @@ rootProject.name = "Fucknotes"
 include(":app")
 include(":sync")
 include(":desktop")
+include(":document")
