@@ -8,9 +8,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
@@ -55,8 +56,8 @@ private fun editorShots(output: Path) {
         val at = at(paragraph("Every"), 40)
         page.performMouseInput { rightClick(at) }
         rest()
-        save(output.resolve("desk-menu.png"), ui.onNodeWithText("Paste as text").captureToImage())
-        press(Key.Escape)
+        save(output.resolve("desk-menu.png"), ui.onAllNodes(isRoot())[1].captureToImage())
+        ui.onNodeWithText("Copy").performClick()
         editing.goTo(paragraph("From the west"))
         val picture = sample.blocks.first { it is ImageBlock }
         editing.select(editing.state.selectBlock(picture)); rest(); shot("picture")
@@ -71,7 +72,7 @@ private fun editorShots(output: Path) {
         val word = at(paragraph("Every"), 9)
         page.performTouchInput { down(word); advanceEventTime(700); move(); up() }
         rest(); shot("phone-selection")
-        editing.setZoom(0.25f); rest(); shot("phone-small")
+        page.performTouchInput { down(word) ; up() }; rest(); editing.setZoom(0.25f); rest(); shot("phone-small")
     }
 }
 

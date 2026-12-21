@@ -59,9 +59,7 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
     private val view get() = editing.view
     var dragging by mutableStateOf<Dragging?>(null)
         private set
-    /** Fingers get handles and a floating bar; a mouse does not. */
-    var touch by mutableStateOf(false)
-        private set
+    val touch: Boolean get() = editing.touch
     /** The bar over the selection, after a finger selected something or tapped the caret. */
     var bar by mutableStateOf(false)
     /** Where the right button was pressed. */
@@ -90,8 +88,8 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
                     PointerEventType.Scroll -> scrolled(event)
                     PointerEventType.Press -> if (!change.isConsumed) {
                         fling?.cancel()
-                        editing.focusPage()
-                        if (change.type == PointerType.Mouse) { touch = false; bar = false; mouse(event) } else { touch = true; finger(change, slop, held) }
+                        // A finger may only want to scroll, for which no keyboard needs to come up; so it asks later.
+                        if (change.type == PointerType.Mouse) { editing.touch = false; bar = false; editing.focusPage(); mouse(event) } else { editing.touch = true; finger(change, slop, held) }
                     }
                     PointerEventType.Move, PointerEventType.Enter -> if (change.type == PointerType.Mouse && !change.pressed) hovered(change.position)
                     PointerEventType.Exit -> { hover = null; hoverGrip = null; overPage = false }
@@ -399,7 +397,7 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
         if (clicks == 2 && switchArea(pressedArea, page)) return showKeyboard()
         when (val target = targetAt(point, reach = 0f)) {
             is Target.Check -> editing.check(target.block)
-            is Target.Object -> { editing.select(editing.state.selectBlock(target.block), reveal = false); bar = true }
+            is Target.Object -> { editing.focusPage(); editing.select(editing.state.selectBlock(target.block), reveal = false); bar = true }
             is Target.Entry -> editing.goTo(target.heading)
             is Target.Text -> {
                 val link = target.look.link
@@ -410,6 +408,7 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
                 // A second tap on the caret asks for Paste; a tap on a link offers to open it.
                 bar = clicks > 1 || again && !bar || link != null && target.over
                 if (editing.painted != null) editing.paintSelection()
+                editing.focusPage()
                 if (!editing.readOnly) showKeyboard()
             }
             is Target.Border, null -> Unit
@@ -418,6 +417,7 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
 
     private suspend fun AwaitPointerEventScope.longPress(point: Offset, frame: PictureFrame?) {
         if (frame?.contains(point) == true && !editing.readOnly) { bar = false; return carry(frame, point) }
+        editing.focusPage()
         when (val target = targetAt(point, reach = 0f)) {
             is Target.Object -> {
                 editing.select(editing.state.selectBlock(target.block), reveal = false)

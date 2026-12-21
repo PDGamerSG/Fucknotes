@@ -84,7 +84,7 @@ internal fun ReadableText(editing: Editing) {
         Spacer(Modifier.layout { measurable, _ ->
             val scale = editing.view.scale
             val placed = measurable.measure(Constraints.fixed((item.box.width * scale).roundToInt().coerceAtLeast(1), (item.box.height * scale).roundToInt().coerceAtLeast(1)))
-            layout(placed.width, placed.height) { editing.view.toScreen(item.page, item.box.left, item.box.top).let { placed.place(it.x.roundToInt(), it.y.roundToInt()) } }
+            layout(0, 0) { editing.view.toScreen(item.page, item.box.left, item.box.top).let { placed.place(it.x.roundToInt(), it.y.roundToInt()) } }
         }.semantics {
             text = AnnotatedString(item.text)
             if (item.heading) heading()

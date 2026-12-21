@@ -216,6 +216,9 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
     /** What Ctrl+Alt+C picked up. */
     private var copiedFormat: PaintedFormat? = null
 
+    /** Fingers get handles and a floating bar, and no keyboard unasked; a mouse is the other way round. */
+    var touch by mutableStateOf(false)
+
     override var request by mutableStateOf<PageRequest?>(null)
         private set
     override fun requestHandled() { request = null }
@@ -373,7 +376,7 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
             else if (at.block is Paragraph) EditState(document, DocSelection(DocPosition(blockId, 0))) else state.selectBlock(at.block))
         val box = geometry?.caret(state.caret, marginPage) ?: return
         view.jump(box.page, box.top)
-        focusPage()
+        if (!touch) focusPage()
     }
 
     override fun focusPage() { focusWanted++ }

@@ -133,8 +133,11 @@ private fun ContextMenu(editing: Editing, pointer: PointerWork) {
     Box(Modifier.offset { (at ?: Offset.Zero).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }.size(with(density) { 1f.toDp() })) {
         DropdownMenu(at != null, { pointer.menu = null; editing.focusPage() }) {
             if (at != null) for (tool in contextTools(editing)) {
-                if (tool.group) HorizontalDivider()
-                DropdownMenuItem({ Text(tool.label) }, { pointer.menu = null; tool.run(); editing.focusPage() }, enabled = tool.enabled)
+                if (tool.group) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                // Rows as high as a mouse needs, which is less than the finger's that the library's own have.
+                Box(Modifier.fillMaxWidth().clickable(tool.enabled) { pointer.menu = null; tool.run(); editing.focusPage() }.heightIn(min = 30.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(tool.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (tool.enabled) 1f else 0.38f))
+                }
             }
         }
     }

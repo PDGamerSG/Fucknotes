@@ -28,6 +28,8 @@ internal sealed interface MathNode {
  */
 internal class EquationParser(private val source: String) {
     private var at = 0
+    /** Groups inside groups. Past a depth nobody writes, braces are only signs, or a hostile formula would exhaust the stack. */
+    private var depth = 0
 
     fun parse(): MathNode {
         val items = ArrayList<MathNode>()
@@ -41,9 +43,11 @@ internal class EquationParser(private val source: String) {
 
     private fun row(stop: () -> Boolean): MathNode.Row {
         val items = ArrayList<MathNode>()
+        var stacked = 0
         while (at < source.length && source[at] != '}' && !stop()) {
             val c = source[at]
-            if (c == '^' || c == '_') {
+            if (c != '^' && c != '_') stacked = 0
+            if ((c == '^' || c == '_') && stacked++ < DEEPEST) {
                 val base = items.removeLastOrNull() ?: MathNode.Row(emptyList())
                 items += scripts(base)
             } else if (c == '\'') {
@@ -103,6 +107,12 @@ internal class EquationParser(private val source: String) {
     }
 
     private fun atom(): MathNode? {
+        if (depth >= DEEPEST) return plain(source[at++])
+        depth++
+        return next().also { depth-- }
+    }
+
+    private fun next(): MathNode? {
         val c = source[at]
         return when {
             c.isWhitespace() -> { at++; null }
@@ -232,6 +242,7 @@ internal class EquationParser(private val source: String) {
     }
 
     private companion object {
+        private const val DEEPEST = 60
         val greek = mapOf("alpha" to "α", "beta" to "β", "gamma" to "γ", "delta" to "δ", "epsilon" to "ϵ", "varepsilon" to "ε", "zeta" to "ζ",
             "eta" to "η", "theta" to "θ", "vartheta" to "ϑ", "iota" to "ι", "kappa" to "κ", "lambda" to "λ", "mu" to "μ", "nu" to "ν", "xi" to "ξ",
             "pi" to "π", "varpi" to "ϖ", "rho" to "ρ", "varrho" to "ϱ", "sigma" to "σ", "varsigma" to "ς", "tau" to "τ", "upsilon" to "υ",

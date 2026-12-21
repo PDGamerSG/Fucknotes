@@ -1,7 +1,10 @@
 package com.example.fucknotes.desktop.document
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -109,6 +112,21 @@ class PointerTest {
         assertEquals(SelectionInfo.Area.BODY, editing.selection.area)
         type("x")
         assertEquals("xbody", texts.single())
+    }
+
+    /** Pages larger and smaller than the window, scrolled and zoomed: what is drawn is where the mouse looks for it. */
+    @Test fun wordsAreDrawnWhereTheyAreFound() {
+        val red = 0xFFFF0000.toInt()
+        for (width in listOf(420, 1100)) desk(RichDocument(blocks = List(60) { Paragraph("b$it", "mmmmmmmmmm", listOf(Span(4, 6, CharFormat(highlight = red)))) }), width = width) {
+            fun look(row: String) {
+                val at = at(row, 5)
+                val pixels = page.captureToImage().toPixelMap()
+                assertEquals("$row at $at", Color.Red, pixels[at.x.toInt() - 1, (at.y - 5f * editing.view.scale).toInt()])
+            }
+            look("b2")
+            editing.goTo("b50"); rest(); look("b51")
+            editing.setZoom(editing.zoom * 1.7f); editing.goTo("b51"); rest(); look("b51")
+        }
     }
 
     @Test fun rightButtonOpensTheMenu() = desk(words("one two")) {

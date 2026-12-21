@@ -154,7 +154,8 @@ private fun Sheets(editing: Editing, pointer: PointerWork, night: Boolean) {
             val width = view.pageWidth.roundToInt().coerceAtLeast(1)
             val height = view.pageHeight.roundToInt().coerceAtLeast(1)
             val placed = measurable.measure(Constraints.fixed(width, height))
-            layout(width, height) { placed.placeWithLayer(view.pageLeft.roundToInt(), view.pageTop(index).roundToInt()) }
+            // Of no size to the box around it, which would centre a child larger than itself.
+            layout(0, 0) { placed.placeWithLayer(view.pageLeft.roundToInt(), view.pageTop(index).roundToInt()) }
         }.drawBehind {
             // Read here, so that a change draws only what it changed.
             val shown = editing.layout
