@@ -143,7 +143,7 @@ internal fun PenButton(pen: PenPreset, on: Boolean, night: Boolean, size: Dp, ke
         Box(Modifier.size(size).button("${pen.label}, #${"%06x".format(pen.colorArgb and 0xffffff)}, ${points(pen.widthDp)}", onClick = onClick)
             .semantics { selected = on }, contentAlignment = Alignment.Center) {
             if (on) Box(Modifier.size(size - 6.dp).border(2.dp, c.accent, CircleShape))
-            Box(Modifier.size(size - 15.dp).background(color, CircleShape).border(1.dp, c.text.copy(alpha = 0.14f), CircleShape),
+            Box(Modifier.size(size - 15.dp).background(color, CircleShape).border(1.dp, c.text.copy(alpha = if (c.dark) 0.34f else 0.14f), CircleShape),
                 contentAlignment = Alignment.Center) {
                 if (pen.tool != InkTool.PEN) Icon(kindIcon(pen.tool), null, Modifier.size((size - 15.dp) * 0.66f),
                     tint = if (color.luminance() > 0.45f) Color(0xff182332) else Color.White)
@@ -170,7 +170,7 @@ internal fun Swatch(color: Color, on: Boolean, label: String, size: Dp = 28.dp, 
     val c = LocalColors.current
     Box(Modifier.size(size + 6.dp).button(label, onClick = onClick).semantics { selected = on }, contentAlignment = Alignment.Center) {
         if (on) Box(Modifier.size(size + 4.dp).border(2.dp, c.accent, CircleShape))
-        Box(Modifier.size(size - 4.dp).background(color, CircleShape).border(1.dp, c.text.copy(alpha = 0.18f), CircleShape))
+        Box(Modifier.size(size - 4.dp).background(color, CircleShape).border(1.dp, c.text.copy(alpha = if (c.dark) 0.34f else 0.18f), CircleShape))
     }
 }
 

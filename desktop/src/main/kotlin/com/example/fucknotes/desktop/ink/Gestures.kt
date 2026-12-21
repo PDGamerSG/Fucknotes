@@ -75,7 +75,7 @@ internal class Hand(first: InkPointer, val start: Offset, private val density: F
     fun end(pointer: InkPointer, put: (Place) -> Unit) {
         next(pointer, put)
         if (pointer.pressure != null) return
-        for (i in 1..3) {
+        for (i in 1..6) {
             seconds += STEP
             smooth += (pointer.at - smooth) * (1 - exp(-STEP / ROUNDING))
             put(Place(smooth, seconds, force))
@@ -94,7 +94,7 @@ internal class Hand(first: InkPointer, val start: Offset, private val density: F
         private const val FAST = 1500f
         /** Seconds between two places of a mouse's path, and how long the path takes to follow a turn. */
         private const val STEP = 0.004f
-        private const val ROUNDING = 0.008f
+        private const val ROUNDING = 0.014f
     }
 }
 

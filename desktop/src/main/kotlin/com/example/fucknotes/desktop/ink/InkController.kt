@@ -134,7 +134,7 @@ internal class InkController(
             is Gesture.CropEdge -> crop = cropped(now, at)
             is Gesture.Glow -> {
                 val points = now.points.toMutableList()
-                now.hand.next(pointer) { place -> camera.toPage(place.at).let { if ((it - points.last()).getDistance() >= 0.75f) points.add(it) } }
+                now.hand.next(pointer) { place -> camera.toPage(place.at).let { if ((it - points.last()).getDistance() * camera.scale >= 3 * camera.density) points.add(it) } }
                 if (points.size > now.points.size) gesture = Gesture.Glow(now.hand, points)
             }
         }

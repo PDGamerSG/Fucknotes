@@ -233,6 +233,8 @@ internal class PenNib(private val size: Float, private val stylus: Boolean, priv
     /** Sets the width at every step, as if the pen lifted at the last. Steps before [settled] are there to stay. */
     fun shape(path: NibPath, state: FloatArray, settled: Int = path.size) {
         val saved = eased.copyOf()
+        // Both what was thinned for a pen that has not lifted yet and what is new needs its width.
+        val stale = finished
         for (i in done until path.size) {
             if (i == settled) eased.copyInto(saved)
             if (i >= full.size) full = full.copyOf(full.size * 2)
@@ -240,7 +242,7 @@ internal class PenNib(private val size: Float, private val stylus: Boolean, priv
         }
         if (settled < path.size) saved.copyInto(eased)
         done = settled
-        for (i in thinned until path.size) path.r[i] = full[i]
+        for (i in stale until path.size) path.r[i] = full[i]
         var remaining = 0f
         val taper = size * 3f
         thinned = 0

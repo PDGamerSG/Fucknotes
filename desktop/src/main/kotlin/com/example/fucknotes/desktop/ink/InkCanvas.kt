@@ -107,9 +107,19 @@ private fun InkOverlay(ink: InkController, night: Boolean) {
                 points.forEachIndexed { i, p -> ((p - origin) * scale).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
                 if (points.size == 1) ((points[0] - origin) * scale).let { lineTo(it.x + 0.01f, it.y) }
             }
+            /** Bends through the middles between the points, so that a quick hand leaves no corners. */
+            fun curve(points: List<Offset>) = if (points.size < 3) screen(points) else Path().apply {
+                fun at(i: Int) = (points[i] - origin) * scale
+                at(0).let { moveTo(it.x, it.y) }
+                for (i in 1 until points.size - 1) {
+                    val here = at(i)
+                    val middle = if (i == points.size - 2) at(i + 1) else (here + at(i + 1)) / 2f
+                    quadraticTo(here.x, here.y, middle.x, middle.y)
+                }
+            }
             fun glow(points: List<Offset>, alpha: Float) {
                 // A lit tube: a soft glow, a red body and a near-white core, so it reads as light on the page.
-                val path = screen(points)
+                val path = curve(points)
                 fun line(color: Color, width: Float) = drawPath(path, color, style = Stroke(width * scale, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 line(GlowRed.copy(alpha = 0.10f * alpha), 15f)
                 line(GlowRed.copy(alpha = 0.20f * alpha), 9.5f)
