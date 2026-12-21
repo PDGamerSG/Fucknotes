@@ -1,9 +1,11 @@
 package com.example.fucknotes.desktop.files
 
+import androidx.compose.ui.geometry.Size
 import com.example.fucknotes.desktop.rowsOf
 import com.example.fucknotes.document.ImageBlock
 import com.example.fucknotes.document.ListItem
 import com.example.fucknotes.document.ListKind
+import com.example.fucknotes.document.PageSetup
 import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.ParagraphFormat
 import com.example.fucknotes.document.RichDocument
@@ -11,6 +13,7 @@ import com.example.fucknotes.document.formats.Docx
 import com.example.fucknotes.document.formats.HtmlDocument
 import com.example.fucknotes.document.formats.ImportedDocument
 import com.example.fucknotes.document.formats.MarkdownDocument
+import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -79,9 +82,16 @@ private fun forWord(bytes: ByteArray): ByteArray {
     return Image.makeFromEncoded(bytes).use { it.encodeToData(EncodedImageFormat.PNG)?.bytes } ?: bytes
 }
 
-/** A typed note or a checklist as a document, for the formats only documents can be written in. */
-internal fun asDocument(note: NoteDoc): RichDocument = RichDocument(
-    blocks = (if (note.type == "CHECKLIST") rowsOf(note.checklistJson).map { row ->
+/** A typed note or a checklist as a document, with the pictures attached to it at its end. [sizeOf] gives a picture's pixels, or null for one that is not here. */
+internal suspend fun asDocument(note: NoteDoc, sizeOf: suspend (MediaRef) -> Size?): RichDocument {
+    val setup = PageSetup()
+    val text = if (note.type == "CHECKLIST") rowsOf(note.checklistJson).map { row ->
         Paragraph(text = row.text, format = ParagraphFormat(list = ListItem(ListKind.CHECK, listId = note.uid, checked = row.checked)))
-    } else note.body.lines().map { Paragraph(text = it) }).ifEmpty { listOf(Paragraph()) },
-)
+    } else note.body.lines().map { Paragraph(text = it) }
+    val pictures = note.media.filter { it.type == "IMAGE" }.distinctBy { it.sha256 }.mapNotNull { ref ->
+        val size = sizeOf(ref) ?: return@mapNotNull null
+        val fit = minOf(0.75f, setup.contentWidth / size.width, 560f / size.height)
+        ImageBlock(sha256 = ref.sha256, extension = ref.extension, width = size.width * fit, height = size.height * fit)
+    }
+    return RichDocument(setup = setup, blocks = (text + pictures).ifEmpty { listOf(Paragraph()) })
+}

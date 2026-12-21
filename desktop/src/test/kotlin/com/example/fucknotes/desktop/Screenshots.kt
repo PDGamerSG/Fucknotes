@@ -130,7 +130,7 @@ fun main(args: Array<String>) = runBlocking {
             }
         }
         var time = 0L
-        suspend fun settle() = repeat(45) { scene.render(time).close(); time += 16_000_000; delay(12) }
+        suspend fun settle() = repeat(10) { scene.render(time).close(); time += 50_000_000; delay(60) }
         settle()
         shot.act(Stage(desk, scene, ::settle))
         settle()

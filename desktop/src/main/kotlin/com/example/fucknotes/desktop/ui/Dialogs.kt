@@ -66,27 +66,27 @@ internal fun Dialogs(desk: Desk, account: @Composable () -> Unit) {
     val dialog = desk.dialog ?: return
     fun close() { if (desk.dialog === dialog) desk.dialog = null }
     when (dialog) {
-        is DeskDialog.NewPaper -> NewPaperDialog(desk, dialog.canvas, ::close)
+        is DeskDialog.NewPaper -> NewPaperDialog(desk, dialog.canvas, { close() })
         is DeskDialog.FolderName -> {
             val folder = desk.index.folders.firstOrNull { it.uid == dialog.uid }
-            NameDialog(if (folder == null) "New folder" else "Rename folder", "Name", folder?.name.orEmpty(), if (folder == null) "Create" else "Rename", ::close) { name ->
+            NameDialog(if (folder == null) "New folder" else "Rename folder", "Name", folder?.name.orEmpty(), if (folder == null) "Create" else "Rename", { close() }) { name ->
                 if (folder == null) desk.createFolder(name, dialog.parentUid) else desk.act { desk.library.renameFolder(folder.uid, name) }
             }
         }
-        is DeskDialog.NoteName -> NameDialog("Rename note", "Title", desk.head(dialog.uid)?.title.orEmpty(), "Rename", ::close, blank = true) { desk.rename(dialog.uid, it) }
-        is DeskDialog.TagName -> NameDialog("Rename tag", "Name", dialog.name, "Rename", ::close) { name -> desk.act { desk.library.renameTag(dialog.name, name) } }
-        is DeskDialog.Tags -> TagsDialog(desk, dialog.uids, ::close)
-        is DeskDialog.MoveNotes -> MoveDialog(desk, dialog.uids, ::close)
-        is DeskDialog.Confirm -> Modal(dialog.title, ::close) {
+        is DeskDialog.NoteName -> NameDialog("Rename note", "Title", desk.head(dialog.uid)?.title.orEmpty(), "Rename", { close() }, blank = true) { desk.rename(dialog.uid, it) }
+        is DeskDialog.TagName -> NameDialog("Rename tag", "Name", dialog.name, "Rename", { close() }) { name -> desk.act { desk.library.renameTag(dialog.name, name) } }
+        is DeskDialog.Tags -> TagsDialog(desk, dialog.uids, { close() })
+        is DeskDialog.MoveNotes -> MoveDialog(desk, dialog.uids, { close() })
+        is DeskDialog.Confirm -> Modal(dialog.title, { close() }) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
             DialogPanel(dialog.title, dialog.message, buttons = {
-                PushButton("Cancel", onClick = ::close)
+                PushButton("Cancel", onClick = { close() })
                 PushButton(dialog.action, Modifier.focusRequester(focus), if (dialog.danger) Emphasis.DANGER else Emphasis.PRIMARY) { close(); dialog.run() }
             })
         }
-        is DeskDialog.Passcode -> key(dialog) { PasscodeDialog(desk, dialog, ::close) }
-        is DeskDialog.Settings -> SettingsDialog(desk, dialog.page, ::close, account)
+        is DeskDialog.Passcode -> key(dialog) { PasscodeDialog(desk, dialog, { close() }) }
+        is DeskDialog.Settings -> SettingsDialog(desk, dialog.page, { close() }, account)
     }
 }
 
@@ -100,8 +100,8 @@ private fun NameDialog(title: String, placeholder: String, initial: String, acti
     Modal(title, close) {
         DialogPanel(title, width = 360.dp, buttons = {
             PushButton("Cancel", onClick = close)
-            PushButton(action, emphasis = Emphasis.PRIMARY, enabled = ok, onClick = ::finish)
-        }) { TextInput(state, placeholder, Modifier.fillMaxWidth().focusRequester(focus), height = 34.dp, onEnter = ::finish) }
+            PushButton(action, emphasis = Emphasis.PRIMARY, enabled = ok, onClick = { finish() })
+        }) { TextInput(state, placeholder, Modifier.fillMaxWidth().focusRequester(focus), height = 34.dp, onEnter = { finish() }) }
     }
 }
 
@@ -121,11 +121,11 @@ private fun NewPaperDialog(desk: Desk, canvas: Boolean, close: () -> Unit) {
             Box(Modifier.size(210.dp, 290.dp).background(c.desk, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { PaperPreview(paper, canvas) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(name, style = Type.heading, color = c.text)
-                TextInput(title, "Title", Modifier.fillMaxWidth().focusRequester(focus), height = 34.dp, onEnter = ::create)
+                TextInput(title, "Title", Modifier.fillMaxWidth().focusRequester(focus), height = 34.dp, onEnter = { create() })
                 PaperChoices(paper, canvas) { paper = it }
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     PushButton("Cancel", onClick = close)
-                    PushButton("Create", emphasis = Emphasis.PRIMARY, onClick = ::create)
+                    PushButton("Create", emphasis = Emphasis.PRIMARY, onClick = { create() })
                 }
             }
         }
@@ -231,7 +231,7 @@ private fun TagsDialog(desk: Desk, uids: Set<String>, close: () -> Unit) {
     fun add() { if (typed.isNotEmpty()) { desk.act { desk.library.addTag(uids, typed) }; state.setTextAndPlaceCursorAtEnd("") } }
     Modal("Tags", close) {
         DialogPanel(if (notes.size == 1) "Tags" else "Tags of ${notes.size} notes", width = 380.dp, buttons = { PushButton("Done", emphasis = Emphasis.PRIMARY, onClick = close) }) {
-            TextInput(state, "Add a tag and press Enter", Modifier.fillMaxWidth().focusRequester(focus), Glyph.TAG, height = 34.dp, onEnter = ::add)
+            TextInput(state, "Add a tag and press Enter", Modifier.fillMaxWidth().focusRequester(focus), Glyph.TAG, height = 34.dp, onEnter = { add() })
             if (all.isEmpty()) Text("Tags gather notes from different folders. You can find them in the sidebar.", style = Type.body, color = c.muted)
             FlowRow(Modifier.heightIn(max = 220.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (tag in all.filter { it.contains(typed, ignoreCase = true) }) {
@@ -288,11 +288,11 @@ private fun PasscodeDialog(desk: Desk, dialog: DeskDialog.Passcode, close: () ->
     Modal("Passcode", close) {
         DialogPanel(if (first) "Set a passcode" else "Locked note", dialog.reason, buttons = {
             PushButton("Cancel", onClick = close)
-            PushButton(if (first) "Set passcode" else "Unlock", emphasis = Emphasis.PRIMARY, enabled = code.text.isNotEmpty() && !checking, onClick = ::finish)
+            PushButton(if (first) "Set passcode" else "Unlock", emphasis = Emphasis.PRIMARY, enabled = code.text.isNotEmpty() && !checking, onClick = { finish() })
         }) {
-            SecretInput(code, "Passcode", focus, ::finish)
+            SecretInput(code, "Passcode", focus, { finish() })
             if (first) {
-                SecretInput(again, "Passcode once more", second, ::finish)
+                SecretInput(again, "Passcode once more", second, { finish() })
                 Text("The passcode hides locked notes in this app. It does not encrypt them, and other devices keep a lock of their own.", style = Type.small, color = c.muted)
             }
             if (problem.isNotEmpty()) Text(problem, style = Type.small, color = c.danger)

@@ -171,9 +171,10 @@ private fun ListHeader(desk: Desk, shell: ShellActions) {
         is Place.Tag -> place.name
     }
     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f, fill = false), style = Type.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${desk.shown.size}", Modifier.padding(start = 8.dp, top = 4.dp), style = Type.small, color = c.faint)
-        Spacer(Modifier.weight(0.001f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f, fill = false), style = Type.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${desk.shown.size}", Modifier.padding(start = 8.dp, top = 4.dp), style = Type.small, color = c.faint)
+        }
         Spacer(Modifier.width(8.dp))
         if (desk.place == Place.Trash && !desk.searching && desk.shown.isNotEmpty()) PushButton("Empty", emphasis = Emphasis.QUIET) { desk.emptyTrash() }
         IconButton(if (settings.grid) Glyph.LIST else Glyph.GRID, if (settings.grid) "Show as a list" else "Show pages") { desk.settings.update { copy(grid = !grid) } }

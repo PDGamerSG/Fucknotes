@@ -53,7 +53,6 @@ import com.example.fucknotes.desktop.LocalColors
 import com.example.fucknotes.desktop.ReaderAssets
 import com.example.fucknotes.desktop.ReaderZoom
 import com.example.fucknotes.desktop.Type
-import com.example.fucknotes.desktop.nightImage
 import com.example.fucknotes.desktop.rules
 import com.example.fucknotes.desktop.ui.IconButton
 import com.example.fucknotes.desktop.ui.pressable
@@ -62,10 +61,13 @@ import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
 import kotlin.math.exp
 
+/** Written notes lie on a dark grey sheet at night, which is easier on the eyes; black is there for who asked for it. */
+internal fun nightPaper(appearance: String) = if (appearance == "PITCH_BLACK") Color.Black else Color(0xff222229)
+
 /** The colours a text note or a checklist is written in. */
 internal class SheetColors(note: NoteDoc, night: Boolean) {
     val ink = if (night) Color(0xffE8E8EF) else Color(0xff1B1B1F)
-    val paper = if (night) Color.Black else Color(note.colorArgb.takeIf { it != 0 } ?: 0xffFFFFFF.toInt())
+    val paper = if (night) nightPaper(note.appearance) else Color(note.colorArgb.takeIf { it != 0 } ?: 0xffFFFFFF.toInt())
     val rule = if (night) Color(0xff4A5566) else Color(note.lineColorArgb.takeIf { it != 0 } ?: 0xffD5DBE4.toInt())
 }
 
@@ -110,7 +112,7 @@ internal fun Sheet(
                 drawn { view, factor -> rules(note, view, Offset.Zero, 0f, factor, colors.rule) }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 34.dp)) {
                     content()
-                    Attachments(note.media, assets, night, colors.ink, actions)
+                    Attachments(note.media, assets, colors.ink, actions)
                 }
                 if (annotation != null) drawn { view, _ -> with(annotation) { paintAnnotation(view, night) } }
             }
@@ -126,7 +128,7 @@ internal interface AttachmentActions {
 }
 
 @Composable
-private fun Attachments(refs: List<MediaRef>, assets: ReaderAssets, night: Boolean, ink: Color, actions: AttachmentActions?) {
+private fun Attachments(refs: List<MediaRef>, assets: ReaderAssets, ink: Color, actions: AttachmentActions?) {
     if (refs.isEmpty()) return
     val images = assets.images(refs.filter { it.type == "IMAGE" }.distinctBy { it.sha256 })
     Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -136,8 +138,7 @@ private fun Attachments(refs: List<MediaRef>, assets: ReaderAssets, night: Boole
             Box(Modifier.hoverable(source)) {
                 if (ref.type == "IMAGE") {
                     val photo = images[ref.sha256]
-                    if (photo != null) Image(photo, "Picture ${index + 1}", Modifier.heightIn(max = 460.dp).clip(RoundedCornerShape(6.dp)),
-                        contentScale = ContentScale.Inside, colorFilter = if (night) nightImage else null)
+                    if (photo != null) Image(photo, "Picture ${index + 1}", Modifier.heightIn(max = 460.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Inside)
                     else Text("A picture that has not arrived on this computer yet", color = ink.copy(alpha = 0.6f), style = Type.small)
                 } else if (ref.type == "AUDIO") Row(
                     Modifier.background(ink.copy(alpha = 0.06f), RoundedCornerShape(8.dp)).pressable(RoundedCornerShape(8.dp), enabled = actions != null) { actions?.play(ref) }

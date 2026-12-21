@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +42,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -84,9 +87,13 @@ internal fun WindowFrame(
         Modifier.fillMaxSize().background(c.desk).onGloballyPositioned { corner = it.positionInWindow() }
             .onPreviewKeyEvent { if (drag.load != null && it.type == KeyEventType.KeyDown && it.key == Key.Escape) { drag.cancel(); true } else false },
     ) {
-        // A narrow window has no room for three panes; what the user chose comes back with the width.
-        val sidebar = settings.sidebar && maxWidth >= 860.dp
-        val list = settings.list && maxWidth >= 560.dp
+        // A narrow window has no room for three panes: there the sidebar comes over the others when asked for.
+        val wide = maxWidth >= 860.dp
+        val sidebar = settings.sidebar && wide
+        val list = settings.list
+        var floating by remember { mutableStateOf(false) }
+        LaunchedEffect(wide, desk.place, desk.current) { floating = false }
+        fun toggleSidebar() { if (wide) desk.settings.update { copy(sidebar = !sidebar) } else floating = !floating }
         val spare = maxWidth.value - 420
         val listWidth = settings.listWidth.coerceIn(LIST_MIN, (spare - if (sidebar) settings.sidebarWidth else 0).toInt().coerceAtLeast(LIST_MIN)).dp
         val sidebarWidth = settings.sidebarWidth.dp
@@ -95,14 +102,14 @@ internal fun WindowFrame(
         Row(Modifier.fillMaxSize()) {
             if (sidebarShown > 0.dp) Pane(sidebarShown, sidebarWidth) {
                 Column(Modifier.fillMaxSize().background(c.rail)) {
-                    chrome.drag(Modifier.fillMaxWidth().height(STRIP)) { Strip(desk, shell, chrome, first = true, sidebarOpen = true) }
+                    chrome.drag(Modifier.fillMaxWidth().height(STRIP)) { Strip(desk, shell, chrome, sidebarOpen = true, { toggleSidebar() }) }
                     Sidebar(desk, drag, sync, shell, Modifier.weight(1f))
                 }
             }
             if (sidebar) Handle(settings.sidebarWidth, { desk.settings.remember { copy(sidebarWidth = it.coerceIn(SIDEBAR_MIN, 380)) } }, desk.settings::save)
             if (listShown > 0.dp) Pane(listShown, listWidth) {
                 Column(Modifier.fillMaxSize().background(c.shelf)) {
-                    if (!sidebar) chrome.drag(Modifier.fillMaxWidth().height(STRIP)) { Strip(desk, shell, chrome, first = true, sidebarOpen = false) }
+                    if (!sidebar) chrome.drag(Modifier.fillMaxWidth().height(STRIP)) { Strip(desk, shell, chrome, sidebarOpen = false, { toggleSidebar() }) }
                     else chrome.drag(Modifier.fillMaxWidth().height(8.dp)) {}
                     NoteList(desk, drag, covers, shell, Modifier.weight(1f))
                 }
@@ -111,13 +118,21 @@ internal fun WindowFrame(
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 chrome.drag(Modifier.fillMaxWidth().height(STRIP).background(c.rail)) {
                     Row(Modifier.fillMaxSize().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!sidebar && !list) Strip(desk, shell, chrome, first = true, sidebarOpen = false)
+                        if (!sidebar && !list) Strip(desk, shell, chrome, sidebarOpen = false, { toggleSidebar() })
                         TabStrip(desk, Modifier.weight(1f).padding(start = 8.dp))
                         IconButton(Glyph.COMMAND, "Go to anything", shortcut = Shortcut(Key.K, "K").label, size = 26.dp, icon = 15.dp) { desk.openPalette() }
                     }
                 }
                 Divider()
                 NotePanes(bench, shell, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+        if (floating) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { floating = false } }.background(Color.Black.copy(alpha = 0.18f))) {
+            Column(
+                Modifier.width(sidebarWidth).fillMaxHeight().shadow(20.dp, ambientColor = c.shadow, spotColor = c.shadow).background(c.rail).pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                chrome.drag(Modifier.fillMaxWidth().height(STRIP)) { Strip(desk, shell, chrome, sidebarOpen = true, { toggleSidebar() }) }
+                Sidebar(desk, drag, sync, shell, Modifier.weight(1f))
             }
         }
         drag.load?.let { Dragged(it, drag.pointer - corner) }
@@ -133,8 +148,8 @@ private fun Pane(shown: Dp, full: Dp, content: @Composable () -> Unit) =
     Box(Modifier.width(shown).fillMaxHeight().clipToBounds(), contentAlignment = Alignment.CenterEnd) { Box(Modifier.requiredWidth(full).fillMaxHeight()) { content() } }
 
 @Composable
-private fun Strip(desk: Desk, shell: ShellActions, chrome: Chrome, first: Boolean, sidebarOpen: Boolean) {
-    Row(Modifier.fillMaxHeight().padding(start = if (first) chrome.buttons + 8.dp else 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Strip(desk: Desk, shell: ShellActions, chrome: Chrome, sidebarOpen: Boolean, toggleSidebar: () -> Unit) {
+    Row(Modifier.fillMaxHeight().padding(start = chrome.buttons + 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (chrome.menu) {
             var open by remember { mutableStateOf(false) }
             Box {
@@ -142,8 +157,16 @@ private fun Strip(desk: Desk, shell: ShellActions, chrome: Chrome, first: Boolea
                 Menu(open, { open = false }, if (open) commandMenus(desk, shell).map { MenuItem.Sub(it.label, null, true, it.entries.asMenu()) } else emptyList())
             }
         }
-        IconButton(Glyph.SIDEBAR, if (sidebarOpen) "Hide sidebar" else "Show sidebar", size = 26.dp, icon = 16.dp) { desk.settings.update { copy(sidebar = !sidebarOpen) } }
+        IconButton(Glyph.SIDEBAR, if (sidebarOpen) "Hide sidebar" else "Show sidebar", size = 26.dp, icon = 16.dp, onClick = toggleSidebar)
         IconButton(Glyph.LIST_PANE, if (desk.settings.value.list) "Hide note list" else "Show note list", size = 26.dp, icon = 16.dp) { desk.settings.update { copy(list = !list) } }
+        // The sidebar has the button for new notes; without it, one is here.
+        if (!sidebarOpen) {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                IconButton(Glyph.COMPOSE, "New", size = 26.dp, icon = 16.dp, selected = open) { open = true }
+                Menu(open, { open = false }, if (open) newNoteEntries(desk).asMenu() else emptyList())
+            }
+        }
     }
 }
 

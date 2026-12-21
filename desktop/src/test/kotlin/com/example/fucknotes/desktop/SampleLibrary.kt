@@ -28,7 +28,7 @@ private const val DAY = 86_400_000L
 
 /** A small library with one note of every kind, as a person might keep it. */
 internal suspend fun fillSampleLibrary(store: FileLocalStore, now: Long) {
-    val picture = MediaRef("IMAGE", store.addMedia(coastPicture()), "png")
+    val picture = MediaRef(store.addMedia(coastPicture()), "png", "IMAGE")
     val folders = listOf(FolderDoc("field", "Fieldwork"), FolderDoc("coast", "Coast surveys", "field"), FolderDoc("studio", "Studio"), FolderDoc("home", "Home"))
     val styles = listOf("DOTTED", "LINED", "GRID", "PLAIN")
     val colors = listOf(0xffF1F5FA, 0xffFBF3DE, 0xffEDF3EC, 0xffFFFFFF)

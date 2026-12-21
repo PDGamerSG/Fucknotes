@@ -33,6 +33,7 @@ import com.example.fucknotes.document.plainText
 import com.example.fucknotes.document.ui.layOutPages
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -76,8 +77,11 @@ internal class NoteFiles(private val library: Library, private val dialogs: File
                     "pdf" -> notes += pdf(path, folderUid, tags, progress)
                     else -> warnings += "“$name” is not a kind of file this app can open."
                 }
-            } catch (error: IOException) {
-                warnings += "“$name”: ${error.message ?: "could not be read."}"
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // A damaged file can fail in any way. The others still come in.
+                warnings += "“$name” could not be read" + (error.message?.takeIf { error is IOException && it.isNotBlank() }?.let { ": $it" } ?: ".")
             }
         }
         if (pictures.isNotEmpty()) pictures(pictures, folderUid, tags, warnings, progress)?.let(notes::add)
@@ -170,7 +174,9 @@ internal class NoteFiles(private val library: Library, private val dialogs: File
         withContext(Dispatchers.IO) { writeDocument(document, note.firstTitle, author, format, path) { sha -> media[sha]?.readBytes() } }
     }
 
-    private fun documentOf(note: NoteDoc): RichDocument = if (note.type == "DOCUMENT") DocumentCodec.decode(note.documentJson) else asDocument(note)
+    private suspend fun documentOf(note: NoteDoc): RichDocument = if (note.type == "DOCUMENT") DocumentCodec.decode(note.documentJson) else withContext(Dispatchers.IO) {
+        asDocument(note) { ref -> library.store.blob(ref)?.let { file -> runCatching { Image.makeFromEncoded(file.readBytes()).use { Size(it.width.toFloat(), it.height.toFloat()) } }.getOrNull() } }
+    }
 
     suspend fun pdf(note: NoteDoc): PdfWriter {
         val writer = PdfWriter(note.firstTitle, author)
@@ -184,8 +190,9 @@ internal class NoteFiles(private val library: Library, private val dialogs: File
                 }
             } else {
                 val host = DesktopDocumentHost(library.store, scope, dialogs, note.firstTitle, author, {})
-                val pages = layOutPages(documentOf(note), host, createFontFamilyResolver())
-                val size = documentOf(note).setup
+                val document = documentOf(note)
+                val pages = layOutPages(document, host, createFontFamilyResolver())
+                val size = document.setup
                 for (index in 0 until pages.count) {
                     currentCoroutineContext().ensureActive()
                     writer.page(size.width, size.height, pages.links(index)) { with(pages) { drawPage(index) } }

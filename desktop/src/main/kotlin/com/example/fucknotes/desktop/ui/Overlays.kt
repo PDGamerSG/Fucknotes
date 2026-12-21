@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,12 +56,13 @@ import com.example.fucknotes.desktop.Type
 internal fun Modal(title: String, onClose: () -> Unit, top: Boolean = false, content: @Composable () -> Unit) {
     val c = LocalColors.current
     val motion = LocalMotion.current
+    val close by rememberUpdatedState(onClose)
     val shown = remember { Animatable(if (motion.still) 1f else 0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, motion.move()) }
     Popup(Alignment.Center, onDismissRequest = onClose, properties = PopupProperties(focusable = true, dismissOnClickOutside = false, usePlatformInsets = false)) {
         Box(
             Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(Color.Black.copy(alpha = if (c.dark) 0.45f else 0.22f))
-                .pointerInput(Unit) { detectTapGestures { onClose() } }
+                .pointerInput(Unit) { detectTapGestures { close() } }
                 .onKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { onClose(); true } else false },
             contentAlignment = if (top) Alignment.TopCenter else Alignment.Center,
         ) {

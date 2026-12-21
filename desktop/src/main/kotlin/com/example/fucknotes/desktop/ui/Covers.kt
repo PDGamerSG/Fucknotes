@@ -31,6 +31,7 @@ import com.example.fucknotes.desktop.PageSize
 import com.example.fucknotes.desktop.digest
 import com.example.fucknotes.desktop.interfaceFont
 import com.example.fucknotes.desktop.isInk
+import com.example.fucknotes.desktop.edit.nightPaper
 import com.example.fucknotes.desktop.night
 import com.example.fucknotes.desktop.rowsOf
 import com.example.fucknotes.desktop.writeAtomically
@@ -168,7 +169,7 @@ internal class Covers(
     private fun document(note: NoteDoc): RichDocument? = runCatching { DocumentCodec.decode(note.documentJson) }.getOrNull()
 
     private fun DrawScope.writing(note: NoteDoc, page: PageSize, night: Boolean) {
-        val paper = if (night) Color.Black else if (note.type != "DOCUMENT" && note.colorArgb != 0) Color(note.colorArgb) else Color.White
+        val paper = if (night) nightPaper(note.appearance) else if (note.type != "DOCUMENT" && note.colorArgb != 0) Color(note.colorArgb) else Color.White
         val ink = if (night) Color(0xffDDDDE6) else Color(0xff2A2933)
         drawRect(paper, size = Size(page.width, page.height))
         fun line(text: String, x: Float, y: Float, size: Float, bold: Boolean = false, color: Color = ink): Float {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -98,7 +99,7 @@ internal fun Palette(desk: Desk, shell: ShellActions) {
     LaunchedEffect(at) { if (list.layoutInfo.visibleItemsInfo.none { it.index == at } || at >= (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0)) list.animateScrollToItem((at - 6).coerceAtLeast(0)) }
     fun close() { desk.palette = false }
     fun run(row: PaletteRow) { close(); row.run() }
-    Modal("Go to anything", ::close, top = true) {
+    Modal("Go to anything", { close() }, top = true) {
         Column(Modifier.width(600.dp)) {
             Row(Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                 GlyphIcon(Glyph.SEARCH, c.faint, size = 18.dp)
@@ -126,8 +127,8 @@ internal fun Palette(desk: Desk, shell: ShellActions) {
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp),
                         ) {
                             GlyphIcon(row.glyph, if (i == at) c.accent else c.muted, size = 16.dp)
-                            Text(row.title, Modifier.weight(1f, fill = false), style = Type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(row.detail, Modifier.weight(0.6f), style = Type.small, color = c.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(row.title, Modifier.widthIn(max = 380.dp), style = Type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(row.detail, Modifier.weight(1f), style = Type.small, color = c.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (row.shortcut.isNotEmpty()) Text(row.shortcut, style = Type.small, color = c.faint)
                         }
                     }

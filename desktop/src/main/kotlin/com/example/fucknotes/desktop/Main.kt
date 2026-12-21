@@ -69,13 +69,13 @@ fun main(args: Array<String>) {
                 response?.performQuit()
             }
         }
-        app.quit = ::quit
+        app.quit = { quit(it) }
         val settings = app.settings.value
         val dark = when (settings.theme) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
         val lessMotion by produceState(false) { value = withContext(Dispatchers.IO) { systemWantsLessMotion() } }
         // The keys go to the app after the focused editor has had its chance at them.
         val keys = remember { { event: KeyEvent -> platform != "macos" && app.key(event) } }
-        Window(::quit, state, visible = !app.closing, title = "Fucknotes", icon = icon, onKeyEvent = keys) {
+        Window({ quit() }, state, visible = !app.closing, title = "Fucknotes", icon = icon, onKeyEvent = keys) {
             blendTitleBar(window.rootPane, dark)
             val magnification = remember { MutableSharedFlow<Float>(extraBufferCapacity = 16) }
             DisposableEffect(window) {
