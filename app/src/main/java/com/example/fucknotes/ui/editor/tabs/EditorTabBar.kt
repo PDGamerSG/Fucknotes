@@ -65,6 +65,8 @@ fun EditorTabBar(
     onOpenAnother: () -> Unit,
     modifier: Modifier = Modifier,
     onHideControls: (() -> Unit)? = null,
+    /** What the plus makes; it makes another of the kind of note that is open. */
+    newLabel: String = "New notebook",
 ) {
     var overflow by remember { mutableStateOf(false) }
     val brand = MaterialTheme.brand
@@ -98,7 +100,7 @@ fun EditorTabBar(
                 Box(Modifier.height(42.dp), contentAlignment = Alignment.Center) {
                     ToolButton(
                         icon = InkIcons.Plus,
-                        label = "New notebook",
+                        label = newLabel,
                         onLongClick = onHideControls,
                         onClick = onOpenAnother,
                         size = 34.dp,

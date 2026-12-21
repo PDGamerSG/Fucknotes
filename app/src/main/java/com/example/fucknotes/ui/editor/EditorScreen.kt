@@ -75,6 +75,7 @@ import com.example.fucknotes.ui.components.TextPromptDialog
 import com.example.fucknotes.ui.editor.ink.DefaultRuleColor
 import com.example.fucknotes.ui.editor.ink.InkSurface
 import com.example.fucknotes.ui.editor.ink.InkToolbar
+import com.example.fucknotes.ui.document.DocumentScreen
 import com.example.fucknotes.ui.editor.tabs.EditorTabBar
 import com.example.fucknotes.ui.editor.tabs.OpenTabs
 import com.example.fucknotes.ui.theme.PageTheme
@@ -100,23 +101,38 @@ fun EditorScreen(
     onSplitNoteSelected: (Long) -> Unit = {},
     onCloseSplit: () -> Unit = {},
 ) {
-    // The chrome follows the open note: a notebook made in dark mode is read with dark bars even
-    // while the rest of the app is light, and a light one stays light at night.
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    NoteScreen(
+        remember(viewModel) { NotePane.Page(viewModel) }, onBack, onOpenNote,
+        remember(splitViewModel) { splitViewModel?.let(NotePane::Page) }, onSplitNoteSelected, onCloseSplit,
+    )
+}
+
+/** An open note of any kind, alone or beside another one. */
+@Composable
+internal fun NoteScreen(
+    note: NotePane,
+    onBack: () -> Unit,
+    onOpenNote: (Long) -> Unit,
+    beside: NotePane? = null,
+    onSplitNoteSelected: (Long) -> Unit = {},
+    onCloseSplit: () -> Unit = {},
+) {
     var showSplitPicker by rememberSaveable { mutableStateOf(false) }
-    if (splitViewModel == null) {
-        PageTheme(dark = state.darkReader) {
-            EditorContent(
-                viewModel = viewModel,
-                onBack = onBack,
-                onOpenNote = onOpenNote,
-                onSplit = { showSplitPicker = true },
-            )
+    if (beside == null) {
+        // The chrome follows the open note: a notebook made in dark mode is read with dark bars even
+        // while the rest of the app is light, and a light one stays light at night.
+        PageTheme(dark = note.dark()) {
+            when (note) {
+                is NotePane.Page -> EditorContent(
+                    viewModel = note.viewModel, onBack = onBack, onOpenNote = onOpenNote, onSplit = { showSplitPicker = true },
+                )
+                is NotePane.Document -> DocumentScreen(note.viewModel, onBack, onOpenNote, onSplit = { showSplitPicker = true })
+            }
         }
     } else {
         SplitEditorLayout(
-            primary = viewModel,
-            secondary = splitViewModel,
+            primary = note,
+            secondary = beside,
             onBack = onBack,
             onOpenNote = onOpenNote,
             onCloseSplit = onCloseSplit,
@@ -125,10 +141,10 @@ fun EditorScreen(
     }
     if (showSplitPicker) {
         SplitNotePicker(
-            currentNoteId = state.noteId,
+            currentNoteId = note.noteId,
             onSelect = {
                 showSplitPicker = false
-                splitViewModel?.flushPendingSave()
+                beside?.flushPendingSave()
                 onSplitNoteSelected(it)
             },
             onDismiss = { showSplitPicker = false },
@@ -737,6 +753,7 @@ private fun EditorContent(
     if (showExport) {
         ExportDialog(
             onDismiss = { showExport = false },
+            formats = ExportFormat.of(state.type),
             onExport = { format ->
                 showExport = false
                 viewModel.export(format) { file, mime ->
@@ -854,33 +871,38 @@ private fun EditorMenu(
 
 @Composable
 private fun SplitEditorLayout(
-    primary: EditorViewModel,
-    secondary: EditorViewModel,
+    primary: NotePane,
+    secondary: NotePane,
     onBack: () -> Unit,
     onOpenNote: (Long) -> Unit,
     onCloseSplit: () -> Unit,
     onChooseSecondary: () -> Unit,
 ) {
-    val primaryState by primary.state.collectAsStateWithLifecycle()
-    val secondaryState by secondary.state.collectAsStateWithLifecycle()
-    var activePane by rememberSaveable(secondaryState.noteId) { mutableStateOf(0) }
-    var lockedPane by rememberSaveable(secondaryState.noteId) { mutableStateOf(-1) }
+    var activePane by rememberSaveable(secondary.noteId) { mutableStateOf(0) }
+    var lockedPane by rememberSaveable(secondary.noteId) { mutableStateOf(-1) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val pane: @Composable (Int, Modifier) -> Unit = { index, paneModifier ->
-        val vm = if (index == 0) primary else secondary
+        val note = if (index == 0) primary else secondary
         val locked = lockedPane == index
-        androidx.compose.runtime.key(vm) {
-            PageTheme(if (index == 0) primaryState.darkReader else secondaryState.darkReader) {
+        val back = if (index == 0) onBack else ({ secondary.flushPendingSave(); onCloseSplit() })
+        val active = !locked && activePane == index
+        val activate = { if (!locked) activePane = index }
+        androidx.compose.runtime.key(note) {
+            PageTheme(note.dark()) {
                 Box(paneModifier) {
-                    EditorContent(
-                        viewModel = vm, onBack = if (index == 0) onBack else {
-                            { secondary.flushPendingSave(); onCloseSplit() }
-                        },
-                        onOpenNote = onOpenNote, onSplit = onChooseSecondary,
-                        modifier = Modifier.fillMaxSize(), showTabs = false, frozen = locked,
-                        penButtonsEnabled = !locked && activePane == index,
-                        onActivate = { if (!locked) activePane = index },
-                    )
+                    when (note) {
+                        is NotePane.Page -> EditorContent(
+                            viewModel = note.viewModel, onBack = back,
+                            onOpenNote = onOpenNote, onSplit = onChooseSecondary,
+                            modifier = Modifier.fillMaxSize(), showTabs = false, frozen = locked,
+                            penButtonsEnabled = active,
+                            onActivate = activate,
+                        )
+                        is NotePane.Document -> DocumentScreen(
+                            note.viewModel, back, onOpenNote, onSplit = onChooseSecondary,
+                            showTabs = false, active = active, onActivate = activate,
+                        )
+                    }
                     // Intercept before the page or its floating buttons see the first contact.
                     if (locked) Box(Modifier.fillMaxSize().pointerInput(Unit) {
                         awaitPointerEventScope {
@@ -918,7 +940,7 @@ private fun SplitEditorLayout(
                     }
                 }
                 TextButton(onClick = onChooseSecondary, modifier = Modifier.weight(1f)) {
-                    Text(secondaryState.title.ifBlank { "Choose note" }, maxLines = 1,
+                    Text(secondary.title().ifBlank { "Choose note" }, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = closeSplit) {

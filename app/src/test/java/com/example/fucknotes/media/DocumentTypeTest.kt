@@ -29,10 +29,20 @@ class DocumentTypeTest {
         assertEquals(Kind.PDF, DocumentType.kindOf("*/*", "/document/primary:Download/notes.pdf"))
     }
 
+    @Test fun textFilesAreToldApartByNameBecauseSendersCallThemAllPlain() {
+        assertEquals(Kind.TEXT, DocumentType.kindOf("text/plain", "pdf-notes.txt"))
+        assertEquals(Kind.TEXT, DocumentType.kindOf("text/plain", null))
+        assertEquals(Kind.MARKDOWN, DocumentType.kindOf("text/plain", "README.md"))
+        assertEquals(Kind.MARKDOWN, DocumentType.kindOf("application/octet-stream", "week.markdown"))
+        assertEquals(Kind.MARKDOWN, DocumentType.kindOf("text/markdown", null))
+        assertEquals(Kind.HTML, DocumentType.kindOf("text/html; charset=utf-8", "page"))
+        assertEquals(Kind.HTML, DocumentType.kindOf(null, "saved.HTM"))
+    }
+
     @Test fun anythingElseIsNotADocument() {
         assertNull(DocumentType.kindOf("image/jpeg", "photo.jpg"))
         assertNull(DocumentType.kindOf("application/octet-stream", "archive.zip"))
         assertNull(DocumentType.kindOf(null, null))
-        assertNull(DocumentType.kindOf("text/plain", "pdf-notes.txt"))
+        assertNull(DocumentType.kindOf("application/octet-stream", "notes.md.zip"))
     }
 }

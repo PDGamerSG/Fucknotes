@@ -128,8 +128,9 @@ fun TypedEditor(
                         Spacer(Modifier.height(80.dp))
                     }
 
-                    // The ink types are drawn by InkEditor; this branch cannot be reached.
-                    NoteType.DRAWING, NoteType.NOTEBOOK -> Box(Modifier.fillMaxSize())
+                    // The ink types are drawn by InkEditor and documents have a screen of their
+                    // own; this branch cannot be reached.
+                    NoteType.DRAWING, NoteType.NOTEBOOK, NoteType.DOCUMENT -> Box(Modifier.fillMaxSize())
                 }
             }
 

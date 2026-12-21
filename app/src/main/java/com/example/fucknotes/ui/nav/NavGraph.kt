@@ -9,17 +9,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.example.fucknotes.ServiceLocator
+import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.lock.canOpenNote
 import com.example.fucknotes.ui.appViewModel
-import com.example.fucknotes.ui.editor.EditorScreen
+import com.example.fucknotes.ui.document.DocumentViewModel
 import com.example.fucknotes.ui.editor.EditorViewModel
+import com.example.fucknotes.ui.editor.NotePane
+import com.example.fucknotes.ui.editor.NoteScreen
 import com.example.fucknotes.ui.home.HomeScreen
 import com.example.fucknotes.ui.home.HomeViewModel
 import com.example.fucknotes.ui.search.SearchScreen
@@ -79,20 +85,18 @@ fun FucknotesNavGraph(
         ) { entry ->
             val noteId = entry.arguments?.getLong("noteId") ?: return@composable
             var splitNoteId by rememberSaveable(noteId) { mutableStateOf<Long?>(null) }
-            if (!canOpenNote(noteId) { navController.popBackStack() }) return@composable
-            val viewModel = appViewModel(key = "editor-$noteId") { EditorViewModel(it, noteId) }
-            val splitViewModel = splitNoteId?.takeIf { it != noteId }?.let { id ->
-                if (!canOpenNote(id) { splitNoteId = null }) return@composable
-                appViewModel(key = "editor-$id") { EditorViewModel(it, id) }
+            val note = notePane(noteId) { navController.popBackStack() } ?: return@composable
+            val beside = splitNoteId?.takeIf { it != noteId }?.let { id ->
+                notePane(id) { splitNoteId = null } ?: return@composable
             }
-            EditorScreen(
-                viewModel = viewModel,
+            NoteScreen(
+                note = note,
                 onBack = { navController.popBackStack() },
                 onOpenNote = { id ->
                     navController.popBackStack()
                     navController.navigate(Routes.editor(id))
                 },
-                splitViewModel = splitViewModel,
+                beside = beside,
                 onSplitNoteSelected = { splitNoteId = it },
                 onCloseSplit = { splitNoteId = null },
             )
@@ -115,6 +119,29 @@ fun FucknotesNavGraph(
         composable(Routes.SETTINGS) {
             val viewModel = appViewModel { SettingsViewModel(it) }
             SettingsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+        }
+    }
+}
+
+/**
+ * The editor for a note, or null while it may not be shown yet. The kind of note is asked for at the
+ * same time as the lock, so knowing it costs an opening note nothing.
+ */
+@Composable
+private fun notePane(id: Long, onCancel: () -> Unit): NotePane? {
+    val context = LocalContext.current
+    var document by rememberSaveable(id) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(id) { if (document == null) document = ServiceLocator.notes(context).typeOf(id) == NoteType.DOCUMENT }
+    if (!canOpenNote(id, onCancel)) return null
+    return when (document) {
+        null -> null
+        true -> {
+            val viewModel = appViewModel(key = "document-$id") { DocumentViewModel(it, id) }
+            remember(viewModel) { NotePane.Document(viewModel) }
+        }
+        false -> {
+            val viewModel = appViewModel(key = "editor-$id") { EditorViewModel(it, id) }
+            remember(viewModel) { NotePane.Page(viewModel) }
         }
     }
 }

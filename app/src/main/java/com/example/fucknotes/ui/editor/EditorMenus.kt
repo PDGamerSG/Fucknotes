@@ -165,14 +165,14 @@ internal fun ToolbarPositionDialog(
 
 /** Pick a format. The pages come out the way the note is set: black in dark mode, light otherwise. */
 @Composable
-fun ExportDialog(onDismiss: () -> Unit, onExport: (ExportFormat) -> Unit) {
+fun ExportDialog(onDismiss: () -> Unit, formats: List<ExportFormat>, onExport: (ExportFormat) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Export") },
         text = {
             ImmersiveDialogWindow()
             Column {
-                ExportFormat.entries.forEach { format ->
+                formats.forEach { format ->
                     Row(
                         Modifier
                             .fillMaxWidth()
