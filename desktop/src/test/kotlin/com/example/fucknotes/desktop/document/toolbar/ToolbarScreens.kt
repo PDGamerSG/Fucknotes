@@ -9,6 +9,7 @@ import com.example.fucknotes.document.CharFormat
 import com.example.fucknotes.document.ListItem
 import com.example.fucknotes.document.ListKind
 import com.example.fucknotes.document.ui.DocumentCommand
+import com.example.fucknotes.document.ui.PageRequest
 import com.example.fucknotes.document.ui.toolbar.Recents
 import com.example.fucknotes.document.ui.toolbar.Tab
 import org.junit.Assume.assumeTrue
@@ -101,6 +102,14 @@ class ToolbarScreens {
             press("Style: Normal"); shoot("$prefix-style"); ui.closeAll(); test.waitForIdle()
             controller.select(PHOTO); shoot("$prefix-picture-bar")
             controller.select(READINGS); test.waitForIdle(); press("All formatting"); shoot("$prefix-table"); ui.closeAll()
+        }
+    }
+
+    @Test fun formsOpenedFromThePage() {
+        for (width in listOf(390, 1165)) stage(width, 700, touch = width == 390) {
+            controller.request = PageRequest.Equation(null); shoot("form-equation-$width"); ui.closeAll()
+            controller.request = PageRequest.Link("https://example.com/tides", "the tide table"); shoot("form-link-$width"); ui.closeAll()
+            controller.request = PageRequest.Comment; shoot("form-comment-$width")
         }
     }
 

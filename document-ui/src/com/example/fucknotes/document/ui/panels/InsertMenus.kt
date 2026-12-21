@@ -167,13 +167,14 @@ internal fun CommentForm() {
     }
 }
 
+/** None of those that some systems draw as a coloured emoji. */
 private val SYMBOLS = listOf(
     "Common" to "– — … • · ° © ® ™ § ¶ † ‡ № ‰ ′ ″ « » ‹ › “ ” ‘ ’ ¿ ¡ ¼ ½ ¾ ⅓ ⅔",
     "Money" to "₹ € £ ¥ ¢ $ ₩ ₽ ₺ ₫ ₦ ₴ ₱ ฿",
     "Maths" to "± × ÷ ≈ ≠ ≤ ≥ ∞ √ ∑ ∏ ∫ ∂ ∆ ∇ ∈ ∉ ⊂ ⊆ ∪ ∩ ∅ ∀ ∃ ¬ ∧ ∨ ⇒ ⇔ ∴ ∵ ⊥ ∠ ∝ ² ³ ⁿ",
     "Greek" to "α β γ δ ε ζ η θ ι κ λ μ ν ξ π ρ σ τ υ φ χ ψ ω Γ Δ Θ Λ Ξ Π Σ Φ Ψ Ω",
-    "Arrows" to "← → ↑ ↓ ↔ ↕ ↖ ↗ ↘ ↙ ⇐ ⇒ ⇑ ⇓ ⇔ ↩ ↪ ↻",
-    "Shapes" to "■ □ ▪ ▫ ● ○ ◆ ◇ ▲ △ ▼ ▽ ★ ☆ ✓ ✗ ✔ ✘ ♠ ♣ ♥ ♦ ♪ ♫ ☀ ☁ ☎ ✉ ✂",
+    "Arrows" to "← → ↑ ↓ ↖ ↗ ↘ ↙ ⇐ ⇒ ⇑ ⇓ ⇔ ⇕ ↦ ⇄ ↻ ↺",
+    "Shapes" to "■ □ ● ○ ◆ ◇ ▲ △ ▼ ▽ ★ ☆ ✓ ✗ ✘ ♪ ♫ ♡ ♢ ♤ ♧ ❖ ✦ ✧",
     "Letters" to "à á â ã ä å æ ç è é ê ë ì í î ï ñ ò ó ô õ ö ø œ ß š ù ú û ü ý ÿ ž À É Ñ Ö Ø Ü",
 ).map { (name, signs) -> name to signs.split(' ') }
 

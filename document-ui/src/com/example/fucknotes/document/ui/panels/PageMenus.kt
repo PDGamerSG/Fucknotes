@@ -113,8 +113,9 @@ internal fun HeaderFooterMenu() {
         MenuButton(ui, "numbering-from-header", "Page number", 280.dp, { PageNumberMenu() }) { _, toggle -> MenuRow("Page number", toggle, icon = Glyphs.pageNumber, more = true) }
         Rule()
         Check("Different on the first page", document.setup.differentFirstPage, { ui.controller.perform(DocumentCommand.SetPage(document.setup.copy(differentFirstPage = it))) })
-        Setting("Header from edge") { LengthField(document.setup.headerDistance, { ui.controller.perform(DocumentCommand.SetPage(document.setup.copy(headerDistance = it))) }, "Header from edge", to = 200f) }
-        Setting("Footer from edge") { LengthField(document.setup.footerDistance, { ui.controller.perform(DocumentCommand.SetPage(document.setup.copy(footerDistance = it))) }, "Footer from edge", to = 200f) }
+        Section("From the edge of the paper")
+        Setting("Header") { LengthField(document.setup.headerDistance, { ui.controller.perform(DocumentCommand.SetPage(document.setup.copy(headerDistance = it))) }, "Header from edge", to = 200f) }
+        Setting("Footer") { LengthField(document.setup.footerDistance, { ui.controller.perform(DocumentCommand.SetPage(document.setup.copy(footerDistance = it))) }, "Footer from edge", to = 200f) }
         if (document.header.isNotEmpty() || document.footer.isNotEmpty()) {
             Rule()
             if (document.header.isNotEmpty()) MenuRow("Remove header", { ui.choose(DocumentCommand.SetHeaderFooter(header = emptyList())) }, icon = Glyphs.trash, danger = true)
@@ -142,7 +143,7 @@ internal fun PageNumberMenu() {
         ))
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp)) {
-        Segmented(listOf(true, false), top, { if (it) "Top of page" else "Bottom of page" }, { top = it }, Modifier.fillMaxWidth(), fill = true)
+        Segmented(listOf(true, false), top, { if (it) "At the top" else "At the bottom" }, { top = it }, Modifier.fillMaxWidth(), fill = true)
         Section("Shown as")
         for (row in NumberStyle.entries.chunked(2)) Row(Modifier.fillMaxWidth()) {
             for (kind in row) MenuRow(kind.sample, { style = kind }, Modifier.weight(1f), selected = kind == style)
