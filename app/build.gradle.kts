@@ -44,6 +44,11 @@ android {
             versionNameSuffix = "-bench"
             matchingFallbacks += "release"
             proguardFiles("bench-rules.pro")
+            // Start-up profiles name methods as the source does, so journeys are recorded without R8.
+            if (project.hasProperty("readableNames")) {
+                isMinifyEnabled = false
+                isShrinkResources = false
+            }
             signingConfig = signingConfigs.getByName("debug")
         }
     }

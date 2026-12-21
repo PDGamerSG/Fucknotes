@@ -36,6 +36,7 @@ class BenchRecorder : ContentProvider(), Application.ActivityLifecycleCallbacks 
         val app = context!!.applicationContext as Application
         app.registerActivityLifecycleCallbacks(this)
         Milestones.listener = ::mark
+        mark("begin")
         return true
     }
 
@@ -97,19 +98,31 @@ class BenchRecorder : ContentProvider(), Application.ActivityLifecycleCallbacks 
         }
 
         /** A name, when it happened, and what the process had used by then. */
-        fun mark(name: String) {
-            val now = System.nanoTime()
-            val cpu = Process.getElapsedCpuTime()
-            val allocated = Debug.getRuntimeStat("art.gc.bytes-allocated")
-            write("M $now $cpu $allocated $name")
+        fun mark(name: String) = write("M ${System.nanoTime()} ${used()} $name")
+
+        /**
+         * Work rather than time, because time also measures whatever else the machine is doing:
+         * milliseconds of processor for the process, nanoseconds for the thread that draws, bytes
+         * allocated, and bytes handed to the file system.
+         */
+        fun used(): String {
+            val main = text("/proc/self/task/${Process.myPid()}/schedstat").substringBefore(' ').ifBlank { "0" }
+            val written = text("/proc/self/io").lineSequence().firstOrNull { it.startsWith("wchar:") }?.substringAfter(": ") ?: "0"
+            return "${Process.getElapsedCpuTime()} $main ${Debug.getRuntimeStat("art.gc.bytes-allocated")} $written"
         }
+
+        private fun text(path: String) = runCatching { File(path).readText().trim() }.getOrDefault("")
 
         private fun write(line: String) = synchronized(lines) { lines.add(line); Unit }
 
-        fun clear() = synchronized(lines) { lines.clear() }
+        fun clear() {
+            synchronized(lines) { lines.clear() }
+            mark("begin")
+        }
 
         /** Frames reach the listener a little after they are drawn, so this goes through its queue. */
         fun save(context: Context, name: String, done: () -> Unit) = handler.postDelayed({
+            mark("end")
             val text = synchronized(lines) { lines.joinToString("\n") }
             File(context.getExternalFilesDir(null), name).writeText(text)
             done()

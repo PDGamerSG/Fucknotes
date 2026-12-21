@@ -9,7 +9,7 @@ It only ever installs, starts, stops and taps `com.example.fucknotes.bench`. Bef
 looks at what is in front and gives up if that is neither the bench app nor what was there at the
 start, because then somebody is using the device.
 """
-import argparse, json, re, statistics, subprocess, sys, time
+import argparse, json, os, re, statistics, subprocess, sys, time
 from pathlib import Path
 
 PKG = "com.example.fucknotes.bench"
@@ -109,7 +109,7 @@ class Events:
             elif p[0] == "L":
                 self.pen.append((" ".join(p[1:-4]), *map(int, p[-4:])))
             elif p[0] == "M":
-                self.marks.append((int(p[1]), int(p[2]), int(p[3] if p[3].isdigit() else 0), " ".join(p[4:])))
+                self.marks.append((int(p[1]), int(p[2]), int(p[4]), " ".join(p[6:]), int(p[3]), int(p[5])))
 
     def shown(self, at):
         """When the frame that was being made at [at], or the next one, reached the screen."""
@@ -123,6 +123,12 @@ class Events:
         m = self.mark(name, after)
         done = m and self.shown(m[0])
         return (done - after) / 1e6 if done else None
+
+    def work(self, start="begin", end="end"):
+        """What the process did between two marks: processor, drawing thread, allocation, writing."""
+        a, b = self.mark(start), self.mark(end, (self.mark(start) or [0])[0])
+        return a and b and dict(cpu_ms=b[1] - a[1], ui_cpu_ms=(b[4] - a[4]) / 1e6, alloc_mb=(b[2] - a[2]) / 1e6,
+                                written_mb=(b[5] - a[5]) / 1e6)
 
     def between(self, start, end):
         return [f for f in self.frames if start <= f["intended"] <= end]
@@ -153,6 +159,13 @@ def spread(values):
     return dict(median=round(statistics.median(values), 1), low=round(values[0], 1), p25=q(.25), p75=q(.75), high=round(values[-1], 1), n=len(values))
 
 
+def works(list_):
+    """Medians of what [Events.work] saw in each round, with the smallest and largest."""
+    list_ = [w for w in list_ if w]
+    return {k: [round(statistics.median(w[k] for w in list_), 1), round(min(w[k] for w in list_), 1), round(max(w[k] for w in list_), 1)]
+            for k in (list_[0] if list_ else {})}
+
+
 class Bench:
     def __init__(self, device, runs):
         self.d, self.runs, self.result = device, runs, {}
@@ -160,8 +173,9 @@ class Bench:
         self.w, self.h = map(int, size.groups())
 
     def put(self, name, value):
-        self.result[name] = value
-        print(f"{name:34} {json.dumps(value)}", flush=True)
+        load = round(os.getloadavg()[0])
+        self.result[name] = dict(value, host_load=load) if isinstance(value, dict) else value
+        print(f"{name:34} {json.dumps(value)}  load {load}", flush=True)
 
     def shelf(self):
         """The bench app, fresh, on its shelf."""
@@ -181,7 +195,7 @@ class Bench:
     # ---- scenarios -------------------------------------------------------
 
     def startup(self):
-        cold, full, covers = [], [], []
+        cold, full, covers, work = [], [], [], []
         for _ in range(self.runs["start"]):
             self.d.guard()
             self.d.stop()
@@ -193,12 +207,14 @@ class Bench:
             m = re.search(r"\+(?:(\d+)s)?(\d+)ms", log)
             full.append(int(m.group(1) or 0) * 1000 + int(m.group(2)) if m else None)
             e = self.d.events()
+            work.append(e.work())
             tiles = [x for x in e.marks if x[3] == "cover"]
             if tiles and e.frames:
                 covers.append((e.shown(tiles[-1][0]) - e.frames[0]["intended"]) / 1e6)
         self.put("start.cold.first_frame_ms", spread(cold))
         self.put("start.cold.shelf_ms", spread(full))
         self.put("start.cold.first_frame_to_covers_ms", spread(covers))
+        self.put("start.cold.first_seconds.work", works(work))
         warm = []
         for _ in range(self.runs["start"]):
             self.d.guard()
@@ -218,7 +234,7 @@ class Bench:
     def opening(self, title, wait):
         """The first ever opening, one after a restart, and one straight after leaving."""
         for kind in ("first", "restart", "again"):
-            page, ready, lost = [], [], []
+            page, ready, lost, work = [], [], [], []
             for _ in range(self.runs["open"]):
                 if kind == "first":
                     self.d.command("forget")
@@ -230,6 +246,7 @@ class Bench:
                 page.append(e.until("page", at))
                 ready.append(e.until("ready", at))
                 got = e.mark("ready", at)
+                work.append(e.work(end="ready"))
                 if got:
                     during = e.between(at, got[0] + 200_000_000)
                     lost.append(max([f["total"] / 1e6 for f in during], default=0))
@@ -239,17 +256,20 @@ class Bench:
             self.put(name + ".page_ms", spread(page))
             self.put(name + ".ready_ms", spread(ready))
             self.put(name + ".longest_frame_ms", spread(lost))
+            self.put(name + ".work", works(work))
 
     def moving(self, name, *gestures, settle=1.0):
         """Frame times over several rounds of the same gestures; one round per number of spread."""
-        rounds = []
+        rounds, work = [], []
         for _ in range(self.runs["move"]):
             self.d.command("clear")
             done = self.d.driver(*gestures)
             time.sleep(settle)
             e = self.d.events()
             rounds.append(e.between(done[0][1], done[-1][2] + 700_000_000))
+            work.append(e.work())
         self.put(name, frames([f for r in rounds for f in r]))
+        self.put(name + ".work", works(work))
         self.result[name]["p90_by_round"] = [frames(r)["p90"] for r in rounds if r]
 
     def scrolling(self):
@@ -282,7 +302,7 @@ class Bench:
         time.sleep(6)
         key = title.replace("Bench ", "")
         self.d.command("watch-pen")
-        written, lifted, saves, cpu, memory, wet = [], [], [], [], [], []
+        written, lifted, saves, work, wet = [], [], [], [], []
         for _ in range(self.runs["write"]):
             self.d.command("clear")
             done = self.d.driver(f"write:{int(self.w * .2)}:{int(self.h * .45)}:{int(self.w * .5)}:12")
@@ -298,16 +318,13 @@ class Bench:
                 if after:
                     lifted.append(max((f["input"] + f["anim"] + f["layout"] + f["draw"]) / 1e6 for f in after))
             begin, end = [m for m in e.marks if m[3] == "save-begin"], [m for m in e.marks if m[3] == "save-end"]
-            for b, f in zip(begin, end):
-                saves.append((f[0] - b[0]) / 1e6)
-                cpu.append(f[1] - b[1])
-                memory.append((f[2] - b[2]) / 1e6)
+            saves += [(f[0] - b[0]) / 1e6 for b, f in zip(begin, end)]
+            work.append(e.work("save-begin", "save-end"))
         self.put(f"pen.{key}.frames", frames(written))
         self.put(f"pen.{key}.sample_to_wet_ink_ms", spread(wet))
         self.put(f"pen.{key}.lift_ui_ms", spread(lifted))
         self.put(f"save.{key}.ms", spread(saves))
-        self.put(f"save.{key}.cpu_ms", spread(cpu))
-        self.put(f"save.{key}.allocated_mb", spread(memory))
+        self.put(f"save.{key}.work", works(work))
 
     def eraser(self, title):
         """The pen's button swaps in the eraser, as on the owner's pen."""
@@ -333,7 +350,7 @@ class Bench:
         time.sleep(4)
         self.d.driver(f"tap:{self.w // 2}:{int(self.h * .4)}")
         time.sleep(1.5)
-        waits, seen = [], []
+        waits, seen, work = [], [], []
         for _ in range(self.runs["write"]):
             self.d.command("clear")
             done = self.d.driver("type:quick_notes_are_quick_:100")
@@ -344,9 +361,11 @@ class Bench:
                     shown = e.shown(at + 1)
                     waits.append((shown - at) / 1e6 if shown else None)
             seen += e.between(done[0][1], done[-1][2])
+            work.append(e.work())
         key = title.replace("Bench ", "")
         self.put(f"type.{key}.key_to_screen_ms", spread(waits))
         self.put(f"type.{key}.frames", frames(seen))
+        self.put(f"type.{key}.work", works(work))
 
     def tabs(self, first, second):
         self.shelf()
@@ -373,7 +392,7 @@ class Bench:
         self.shelf()
         self.d.driver("tap:%d:%d" % self.tiles["Search"])
         time.sleep(1.5)
-        waits = []
+        waits, work = [], []
         for word in ("ab", "er", "list", "th", "quo", "no", "an", "st"):
             self.d.command("clear")
             self.d.driver(f"type:{word}:30")
@@ -382,15 +401,17 @@ class Bench:
             asked = [m for m in e.marks if m[3] == "query"]
             if asked:
                 waits.append(e.until("results", asked[-1][0]))
+                work.append(e.work())
             self.d.driver(*["key:67"] * len(word))
             time.sleep(.6)
         self.put("search.type_to_results_ms", spread(waits))
+        self.put("search.work", works(work))
 
     def costs(self, title):
         """The steps behind an opening and a save, one at a time; see BenchCosts."""
         self.shelf()
-        self.d.sh(f"rm -f {FILES}/costs.txt")
         self.d.command("costs", "--es title " + title.replace(" ", "_"))
+        time.sleep(2)  # The app takes the last run's answer away first.
         for _ in range(90):
             time.sleep(2)
             text = self.d.sh(f"cat {FILES}/costs.txt 2>/dev/null || true")
@@ -398,9 +419,10 @@ class Bench:
                 break
         for line in text.splitlines():
             name, *rest = line.split()
-            if "mb" in rest:
-                times = [float(x) for x in rest[:rest.index("mb")]]
-                self.put(f"cost.{name}_ms", dict(spread(times), mb=float(rest[-1])))
+            if "cpu" in rest:
+                cpu, wall = rest[1:rest.index("wall")], rest[rest.index("wall") + 1:rest.index("mb")]
+                self.put(f"cost.{name}", dict(cpu_ms=spread(map(float, cpu)), wall_ms=spread(map(float, wall)),
+                                              alloc_mb=float(rest[-3]), written_mb=float(rest[-1])))
             else:
                 self.put(f"cost.{name}", rest[0])
 
@@ -449,7 +471,6 @@ def main():
     if a.seed:
         d.start()
         time.sleep(2)
-        d.sh(f"rm -f {FILES}/seeded.txt")
         d.command("seed")
         for _ in range(300):
             time.sleep(2)

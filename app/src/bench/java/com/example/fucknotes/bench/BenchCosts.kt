@@ -1,7 +1,6 @@
 package com.example.fucknotes.bench
 
 import android.content.Context
-import android.os.Debug
 import android.os.SystemClock
 import com.example.fucknotes.ServiceLocator
 import com.example.fucknotes.data.db.AppDatabase
@@ -14,28 +13,36 @@ import java.io.File
 
 /**
  * What the steps behind the screens cost by themselves, one at a time on one thread, so a slow
- * opening or save can be blamed on the right one. Leaves `costs.txt`: name, milliseconds of this
- * thread's work for each round, then megabytes allocated in the last round.
+ * opening or save can be blamed on the right one. Leaves `costs.txt`: name, milliseconds of
+ * processor for each round, then milliseconds on the clock, then megabytes allocated and written
+ * in the last round.
  */
 class BenchCosts(private val context: Context) {
     private val lines = StringBuilder()
 
     private inline fun <T> time(name: String, rounds: Int = 5, step: () -> T): T {
         var result: T? = null
-        val spent = List(rounds) {
+        var megabytes = 0.0
+        var written = 0.0
+        val wall = ArrayList<Double>()
+        val cpu = List(rounds) {
             Runtime.getRuntime().gc()
-            val before = allocated()
+            val before = used()
             val start = SystemClock.elapsedRealtimeNanos()
             result = step()
-            val wall = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
-            wall to (allocated() - before) / 1e6
+            wall += (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+            val after = used()
+            megabytes = (after[2] - before[2]) / 1e6
+            written = (after[3] - before[3]) / 1e6
+            (after[0] - before[0]).toDouble()
         }
-        lines.append(name).append(' ').append(spent.joinToString(" ") { "%.1f".format(it.first) })
-            .append(" mb %.1f".format(spent.last().second)).append('\n')
+        lines.append("$name cpu ${row(cpu)} wall ${row(wall)} mb ${row(listOf(megabytes))} written ${row(listOf(written))}\n")
         return result!!
     }
 
-    private fun allocated() = Debug.getRuntimeStat("art.gc.bytes-allocated").toLong()
+    private fun row(values: List<Double>) = values.joinToString(" ") { "%.1f".format(it) }
+
+    private fun used() = BenchRecorder.used().split(' ').map(String::toLong)
 
     suspend fun run(title: String) {
         val out = File(context.getExternalFilesDir(null), "costs.txt").also { it.delete() }
