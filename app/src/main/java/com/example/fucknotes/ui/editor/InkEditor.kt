@@ -154,13 +154,15 @@ internal fun InkEditor(
     frozen: Boolean = false,
     shownStrokes: () -> List<InkStroke> = strokes,
     load: () -> com.example.fucknotes.ui.editor.ink.InkLoad = { com.example.fucknotes.ui.editor.ink.InkLoad.Done },
+    contentVersion: Long = 0,
+    onWetInk: (Boolean) -> Unit = {},
 ) {
     val brand = MaterialTheme.brand
     val notebook = state.type == NoteType.NOTEBOOK
     val reading = chrome == EditorChrome.READING
     val readingLocked = reading && state.lockReadingMode
     val vertical = state.toolbarPosition != ToolbarPosition.TOP
-    val lasso = remember { LassoState() }
+    val lasso = remember(contentVersion) { LassoState() }
     LaunchedEffect(frozen) { if (frozen) camera.stopFling() }
     var controlsAwake by remember { mutableStateOf(true) }
     var controlsWakeToken by remember { mutableStateOf(0) }
@@ -217,6 +219,8 @@ internal fun InkEditor(
             ruleSpacingDp = state.ruleSpacingDp,
             deskColor = brand.desk,
             onStrokesFinished = onStrokesFinished,
+            contentVersion = contentVersion,
+            onWetInk = onWetInk,
             onErase = onErase,
             onToggleEraser = onToggleEraser,
             pageColor = state.colorArgb.paperColorOr(PaperWhite),

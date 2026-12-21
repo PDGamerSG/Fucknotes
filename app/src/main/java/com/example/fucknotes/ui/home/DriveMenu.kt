@@ -1,168 +1,206 @@
 package com.example.fucknotes.ui.home
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.TabletAndroid
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import com.example.fucknotes.ui.common.AppMenu
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.fucknotes.drive.DriveSync
-import com.example.fucknotes.ui.theme.Radii
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.fucknotes.sync.DeviceInfo
+import com.example.fucknotes.sync.SyncService
+import com.example.fucknotes.sync.SyncStatus
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
-/**
- * The Drive control at the top of the shelf.
- *
- * Logged out it is one button, "Log in with Drive". Logged in it is a pill that says how the
- * folder stands — syncing, synced, or in trouble — and opens the short menu for everything else.
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DriveAction(
-    email: String,
-    status: DriveSync.Status,
-    lastSyncAt: Long,
-    lastError: String,
-    autoSync: Boolean,
-    onLogin: () -> Unit,
-    onSyncNow: () -> Unit,
-    onRestore: () -> Unit,
-    onOpenFolder: () -> Unit,
-    onAutoSync: (Boolean) -> Unit,
-    onLogout: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(Radii.chip)
-    if (email.isBlank()) {
-        Row(
-            modifier
-                .clip(shape)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-                .clickable(onClick = onLogin)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-                .semantics { contentDescription = "Log in with Drive" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.CloudQueue, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(8.dp))
-            Text("Log in with Drive", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        }
-        return
+fun DriveAction(service: SyncService) {
+    val email by service.email.collectAsStateWithLifecycle()
+    val status by service.status.collectAsStateWithLifecycle()
+    val signIn = rememberSyncSignIn(service)
+    var showSync by rememberSaveable { mutableStateOf(false) }
+    var showDevices by rememberSaveable { mutableStateOf(false) }
+
+    TextButton(onClick = { showSync = true }) {
+        Icon(if (email != null && status.phase == SyncStatus.Phase.IDLE) Icons.Outlined.CloudDone
+            else Icons.Outlined.CloudQueue, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (email == null) "Sync" else status.label(),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp),
+        )
     }
 
-    var menu by remember { mutableStateOf(false) }
-    val running = status.phase == DriveSync.Phase.RUNNING
-    val trouble = status.phase == DriveSync.Phase.ERROR || (lastError.isNotBlank() && !running)
-    val line = when {
-        running -> status.message.ifBlank { "Syncing…" }
-        trouble -> "Drive: ${status.message.ifBlank { lastError }}"
-        lastSyncAt > 0 -> "Synced ${relative(lastSyncAt)}"
-        else -> "Drive connected"
-    }
-    val tint = when {
-        trouble -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.primary
-    }
-    Box(modifier) {
-        Row(
-            Modifier
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                .clickable { menu = true }
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .semantics { contentDescription = "Google Drive, $line" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (running) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            else Icon(if (trouble) Icons.Outlined.CloudOff else Icons.Outlined.CloudDone, null, Modifier.size(18.dp), tint = tint)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                line, style = MaterialTheme.typography.labelLarge, color = tint,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp),
-            )
+    if (showSync) {
+        ModalBottomSheet(onDismissRequest = { showSync = false }) {
+            Text("Sync", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
+            SyncControls(service, signIn, onDevices = { showSync = false; showDevices = true })
         }
-        AppMenu(menu, onDismissRequest = { menu = false }) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Google Drive", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(email, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (showDevices) DevicesSheet(service, onDismiss = { showDevices = false })
+}
+
+/** One consent launcher per screen, so a result still lands if the sync sheet was dismissed. */
+@Composable
+internal fun rememberSyncSignIn(service: SyncService): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        service.finishSignIn(it.data)
+    }
+    return remember(service, launcher) {
+        { service.signIn { launcher.launch(IntentSenderRequest.Builder(it).build()) } }
+    }
+}
+
+@Composable
+internal fun SyncControls(service: SyncService, signIn: () -> Unit, onDevices: () -> Unit) {
+    val email by service.email.collectAsStateWithLifecycle()
+    val status by service.status.collectAsStateWithLifecycle()
+    val message by service.message.collectAsStateWithLifecycle()
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (email == null) {
+            Text("Keep notes and folders up to date across your devices using your private Google Drive app folder.")
+            Button(onClick = signIn) { Text("Continue with Google") }
+        } else {
+            Text(checkNotNull(email), style = MaterialTheme.typography.titleMedium)
+            Text(status.label(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (status.heldBack > 0) {
+                val count = status.heldBack
                 Text(
-                    "Unlocked notes sync as editable PDFs. Existing Drive copies stay accessible when a note is locked.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.widthIn(max = 280.dp).padding(top = 4.dp),
+                    if (count == 1) "1 locked note stays on this device" else "$count locked notes stay on this device",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            HorizontalDivider()
-            if (trouble) {
-                DropdownMenuItem(
-                    text = { Text("Reconnect Drive") },
-                    leadingIcon = { Icon(Icons.Outlined.CloudQueue, null) },
-                    onClick = { menu = false; onLogin() },
-                )
+            if (status.phase == SyncStatus.Phase.SIGN_IN) {
+                TextButton(onClick = signIn) { Text("Continue with Google") }
             }
-            DropdownMenuItem(
-                text = { Text("Sync now") },
-                leadingIcon = { Icon(Icons.Outlined.Sync, null) },
-                enabled = !running,
-                onClick = { menu = false; onSyncNow() },
-            )
-            DropdownMenuItem(
-                text = { Text("Restore notes from Drive") },
-                leadingIcon = { Icon(Icons.Outlined.CloudDownload, null) },
-                enabled = !running,
-                onClick = { menu = false; onRestore() },
-            )
-            DropdownMenuItem(
-                text = { Text("Open folder in Drive") },
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
-                onClick = { menu = false; onOpenFolder() },
-            )
-            DropdownMenuItem(
-                text = { Text("Auto sync") },
-                trailingIcon = { Switch(checked = autoSync, onCheckedChange = { onAutoSync(it) }) },
-                onClick = { onAutoSync(!autoSync) },
-            )
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Log out") },
-                enabled = !running,
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) },
-                onClick = { menu = false; onLogout() },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = service::syncNow, enabled = status.phase != SyncStatus.Phase.SYNCING) {
+                    Text("Sync now")
+                }
+                TextButton(onClick = onDevices) { Text("Devices") }
+                TextButton(onClick = service::signOut) { Text("Sign out") }
+            }
         }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DevicesSheet(service: SyncService, onDismiss: () -> Unit) {
+    val devices by service.devices.collectAsStateWithLifecycle()
+    val ownId by service.deviceId.collectAsStateWithLifecycle()
+    var now by remember { mutableLongStateOf(service.serverNow()) }
+    var removing by remember { mutableStateOf<DeviceInfo?>(null) }
+    LaunchedEffect(service, devices) {
+        while (true) {
+            now = service.serverNow()
+            delay(15_000)
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("Devices", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
+        if (devices.isEmpty()) {
+            Text("No devices yet", modifier = Modifier.padding(20.dp))
+        } else {
+            LazyColumn(Modifier.heightIn(max = 420.dp).padding(vertical = 8.dp)) {
+                items(devices, key = { it.id }) { device ->
+                    val thisDevice = device.id == ownId
+                    val activity = if (device.isOnline(now)) "Active now" else "Last active ${lastActive(device.lastSeenAt, now)}"
+                    ListItem(
+                        headlineContent = { Text(device.name) },
+                        supportingContent = { Text(if (thisDevice) "This device · $activity" else activity) },
+                        leadingContent = { Icon(device.icon(), contentDescription = null) },
+                        trailingContent = {
+                            if (!thisDevice) TextButton(onClick = { removing = device }) { Text("Remove") }
+                        },
+                    )
+                    HorizontalDivider(Modifier.padding(horizontal = 20.dp))
+                }
+            }
+        }
+    }
+    removing?.let { device ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${device.name}?") },
+            text = { Text("This only takes the device off this list until it is used again.") },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = { service.removeDevice(device.id); removing = null }) { Text("Remove") }
+            },
+        )
+    }
+}
+
+private fun SyncStatus.label() = when (phase) {
+    SyncStatus.Phase.IDLE -> if (lastSyncAt > 0) "Up to date" else "Waiting to sync"
+    SyncStatus.Phase.SYNCING -> if (total > 0) "Syncing $done of $total" else "Syncing"
+    SyncStatus.Phase.OFFLINE -> "Offline. Changes will sync later"
+    SyncStatus.Phase.SIGN_IN -> "Sign in to resume sync"
+    SyncStatus.Phase.ERROR -> message.ifBlank { "Sync needs attention" }
+}
+
+private fun DeviceInfo.icon() = when (platform.lowercase()) {
+    "android" -> if (name.contains("pad", ignoreCase = true) || name.contains("tab", ignoreCase = true))
+        Icons.Outlined.TabletAndroid else Icons.Outlined.PhoneAndroid
+    "ios" -> Icons.Outlined.PhoneAndroid
+    "macos" -> Icons.Outlined.Laptop
+    else -> Icons.Outlined.DesktopWindows
+}
+
+private fun lastActive(at: Long, now: Long): String {
+    if (at <= 0) return "unknown"
+    val minutes = ((now - at) / 60_000).coerceAtLeast(0)
+    val hours = minutes / 60
+    val days = hours / 24
+    return when {
+        days > 0 -> if (days == 1L) "1 day ago" else "$days days ago"
+        hours > 0 -> if (hours == 1L) "1 hour ago" else "$hours hours ago"
+        minutes > 0 -> if (minutes == 1L) "1 minute ago" else "$minutes minutes ago"
+        else -> "just now"
     }
 }
 

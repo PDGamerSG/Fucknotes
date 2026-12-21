@@ -1,13 +1,18 @@
 package com.example.fucknotes
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import com.example.fucknotes.data.backup.BackupManager
 import com.example.fucknotes.data.db.AppDatabase
 import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.drive.DriveAuth
 import com.example.fucknotes.drive.DriveSync
+import com.example.fucknotes.sync.OpenNotes
+import com.example.fucknotes.sync.RoomLocalStore
+import com.example.fucknotes.sync.SyncService
 import com.example.fucknotes.ui.editor.tabs.OpenTabs
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -27,7 +32,20 @@ object ServiceLocator {
     @Volatile private var settings: SettingsRepository? = null
     @Volatile private var backup: BackupManager? = null
     @Volatile private var drive: DriveSync? = null
+    @Volatile private var localStore: RoomLocalStore? = null
+    @Volatile private var sync: SyncService? = null
+    internal val openNotes = OpenNotes()
     private val persistence = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal fun localStore(context: Context): RoomLocalStore = localStore ?: synchronized(this) {
+        localStore ?: RoomLocalStore(context.applicationContext, AppDatabase.get(context), openNotes)
+            .also { localStore = it }
+    }
+
+    fun sync(context: Context): SyncService = sync ?: synchronized(this) {
+        sync ?: SyncService(context.applicationContext, settings(context), localStore(context), openNotes)
+            .also { sync = it }
+    }
 
     fun notes(context: Context): NotesRepository = repo ?: synchronized(this) {
         repo ?: NotesRepository(AppDatabase.get(context)) { gone ->
@@ -46,7 +64,7 @@ object ServiceLocator {
     fun drive(context: Context): DriveSync = drive ?: synchronized(this) {
         drive ?: DriveSync(
             context.applicationContext, AppDatabase.get(context), notes(context), settings(context),
-            DriveAuth(context.applicationContext),
+            DriveAuth(context.applicationContext, DriveAuth.SCOPE_DRIVE_FILE),
         ).also { drive = it }
     }
 
@@ -54,7 +72,7 @@ object ServiceLocator {
     fun persistenceScope(): CoroutineScope = persistence
 }
 
-class NotesApp : Application(), ImageLoaderFactory {
+class NotesApp : Application(), ImageLoaderFactory, Application.ActivityLifecycleCallbacks {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -71,6 +89,7 @@ class NotesApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(this)
         scope.launch {
             // Trash keeps notes for 30 days, then drops them for good.
             ServiceLocator.notes(this@NotesApp).purgeOldTrash()
@@ -78,4 +97,12 @@ class NotesApp : Application(), ImageLoaderFactory {
         // The tab bar outlives any screen: restore it, then keep it saved.
         OpenTabs.bind(ServiceLocator.notes(this), ServiceLocator.settings(this), scope)
     }
+
+    override fun onActivityStarted(activity: Activity) = ServiceLocator.sync(this).activityStarted()
+    override fun onActivityStopped(activity: Activity) = ServiceLocator.sync(this).activityStopped()
+    override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+    override fun onActivityResumed(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+    override fun onActivityDestroyed(activity: Activity) = Unit
 }

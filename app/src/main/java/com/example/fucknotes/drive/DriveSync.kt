@@ -121,12 +121,11 @@ class DriveSync(
     }
 
     suspend fun signOut() = mutex.withLock {
-        val token = auth.forget()
+        auth.forget()
         settings.clearDriveAccount()
         db.driveDao().clearFiles()
         db.driveDao().clearFolders()
         _status.value = Status()
-        if (token != null) api.revoke(token)
     }
 
     /** The app's folder in the Drive web app, once it exists. */

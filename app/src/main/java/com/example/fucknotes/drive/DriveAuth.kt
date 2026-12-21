@@ -15,15 +15,14 @@ import kotlinx.coroutines.tasks.await
 /**
  * The Google account's permission to touch Drive, through Play services.
  *
- * Only the `drive.file` scope is asked for: the app sees the files it made and nothing else in
- * the user's Drive. The first request shows Google's account and consent sheet, handed back as a
- * [PendingIntent] for the screen to launch; afterwards tokens come silently and are kept in
- * memory only. Google keeps the grant, so "log out" here means forgetting the account.
+ * Each feature asks for its own Drive scope. The first request shows Google's account and consent
+ * sheet through a [PendingIntent]. Later requests for the same account can use the existing grant.
+ * Tokens are held in memory and bound to an account by the caller.
  *
  * Needs an Android OAuth client for this package and signing key in the Google Cloud project;
  * see docs/drive-sync.md.
  */
-class DriveAuth(private val context: Context) {
+class DriveAuth(private val context: Context, private val scope: String) {
 
     sealed class Access {
         data class Granted(val token: String) : Access()
@@ -39,7 +38,7 @@ class DriveAuth(private val context: Context) {
     /** Asks Play services; silent when the account already agreed, otherwise a sheet to show. */
     suspend fun request(email: String): Access {
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_FILE)))
+            .setRequestedScopes(listOf(Scope(scope)))
         if ('@' in email) request.setAccount(Account(email, GoogleAuthUtil.GOOGLE_ACCOUNT_TYPE))
         val result = client.authorize(request.build()).await()
         val intent = result.pendingIntent
@@ -71,5 +70,6 @@ class DriveAuth(private val context: Context) {
 
     companion object {
         const val SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
+        const val SCOPE_APP_DATA = "https://www.googleapis.com/auth/drive.appdata"
     }
 }

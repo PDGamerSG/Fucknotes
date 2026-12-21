@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,10 @@ import com.example.fucknotes.input.PenInputBus
 import com.example.fucknotes.ui.common.ImmersiveDialogWindow
 import com.example.fucknotes.ui.home.CreateAction
 import com.example.fucknotes.ui.components.OptionListDialog
+import com.example.fucknotes.ui.home.DevicesSheet
+import com.example.fucknotes.ui.home.SyncControls
+import com.example.fucknotes.ui.home.rememberSyncSignIn
+import com.example.fucknotes.ui.home.relative
 import com.example.fucknotes.ui.theme.Radii
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -80,6 +85,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val notesRepo = ServiceLocator.notes(app)
     private val backup = ServiceLocator.backup(app)
     private val drive = ServiceLocator.drive(app)
+    val sync = ServiceLocator.sync(app)
 
     val driveStatus: StateFlow<com.example.fucknotes.drive.DriveSync.Status> = drive.status
 
@@ -108,7 +114,6 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setPenSecondaryAction(v: PenButtonAction) = viewModelScope.launch { settingsRepo.setPenSecondaryAction(v) }
     fun setPenTertiaryAction(v: PenButtonAction) = viewModelScope.launch { settingsRepo.setPenTertiaryAction(v) }
     fun setEditablePdfExports(v: Boolean) = viewModelScope.launch { settingsRepo.setEditablePdfExports(v) }
-    fun setDriveAutoSync(v: Boolean) = viewModelScope.launch { settingsRepo.setDriveAutoSync(v) }
 
     fun driveLogin(onConsent: (android.app.PendingIntent) -> Unit) = viewModelScope.launch {
         when (val result = drive.signIn()) {
@@ -136,6 +141,12 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { drive.restoreFromDrive() }
             .onSuccess { count -> _message.value = if (count == 0) "Everything in Drive is already here" else "Restored $count from Drive" }
             .onFailure { if (it !is kotlinx.coroutines.CancellationException) _message.value = "Restore failed: ${it.message}" }
+    }
+
+    fun driveFolderUrl(onReady: (String) -> Unit) = viewModelScope.launch {
+        val url = drive.folderUrl()
+        if (url == null) _message.value = "The PDF folder is made on the first upload"
+        else onReady(url)
     }
 
     fun driveLogout() = viewModelScope.launch {
@@ -353,60 +364,63 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     )
                 }
 
-                SettingsGroup("Google Drive") {
+                var showDevices by rememberSaveable { mutableStateOf(false) }
+                SettingsGroup("Sync") {
+                    SyncControls(viewModel.sync, rememberSyncSignIn(viewModel.sync), onDevices = { showDevices = true })
+                }
+                if (showDevices) DevicesSheet(viewModel.sync, onDismiss = { showDevices = false })
+
+                SettingsGroup("Drive PDF copies") {
                     val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
                     val driveConsent = rememberLauncherForActivityResult(
                         ActivityResultContracts.StartIntentSenderForResult()
                     ) { result -> viewModel.driveConsentResult(result.data) }
                     val running = driveStatus.phase == com.example.fucknotes.drive.DriveSync.Phase.RUNNING
-                    val failed = driveStatus.phase == com.example.fucknotes.drive.DriveSync.Phase.ERROR
                     val connect: () -> Unit = {
                         viewModel.driveLogin { intent ->
                             driveConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(intent).build())
                         }
                     }
-                    if (!settings.driveSignedIn) {
-                        SettingRow(
-                            title = "Log in with Drive",
-                            subtitle = "Saves unlocked notes as editable PDFs. Existing copies stay accessible if you lock a note.",
-                            onClick = connect,
-                        )
-                    } else {
+                    SwitchRow(
+                        title = "Also save PDF copies in Drive",
+                        subtitle = "Save unlocked notes as readable PDFs in a visible Drive folder",
+                        checked = settings.driveSignedIn && settings.driveAutoSync,
+                        onChange = { if (it) connect() else viewModel.driveLogout() },
+                    )
+                    if (settings.driveSignedIn) {
+                        RowDivider()
                         SettingRow(
                             title = settings.driveEmail,
-                            subtitle = when {
-                                running || failed -> driveStatus.message
-                                settings.driveLastError.isNotBlank() -> "Last sync failed: ${settings.driveLastError}"
-                                settings.driveLastSyncAt > 0 -> "Synced ${com.example.fucknotes.ui.home.relative(settings.driveLastSyncAt)}"
-                                else -> "Connected; the first sync runs shortly"
+                            subtitle = driveStatus.message.ifBlank {
+                                settings.driveLastError.ifBlank {
+                                    if (settings.driveLastSyncAt > 0) "Uploaded ${relative(settings.driveLastSyncAt)}"
+                                    else "Upload PDF copies now"
+                                }
                             },
                             enabled = !running,
                             onClick = viewModel::driveSyncNow,
                         )
-                        if (!running && (failed || settings.driveLastError.isNotBlank())) {
+                        if (!running && settings.driveLastError.isNotBlank()) {
                             RowDivider()
-                            SettingRow(
-                                title = "Reconnect Drive",
-                                subtitle = "Renew permission for the connected Google account",
-                                onClick = connect,
-                            )
+                            SettingRow(title = "Reconnect Drive for PDF copies", subtitle = null, onClick = connect)
                         }
                         RowDivider()
-                        SwitchRow(
-                            title = "Auto sync",
-                            subtitle = "Upload changed notes shortly after they are edited, and when the app opens",
-                            checked = settings.driveAutoSync,
-                            onChange = viewModel::setDriveAutoSync,
-                        )
-                        RowDivider()
                         SettingRow(
-                            title = "Restore notes from Drive",
-                            subtitle = "Bring in every note in the Drive folder that is not on this device",
-                            enabled = driveStatus.phase != com.example.fucknotes.drive.DriveSync.Phase.RUNNING,
+                            title = "Restore notes from Drive PDFs",
+                            subtitle = "Bring in editable notes from the PDF folder",
+                            enabled = !running,
                             onClick = viewModel::driveRestore,
                         )
                         RowDivider()
-                        SettingRow(title = "Log out of Drive", subtitle = "Your files stay in your Drive", enabled = !running, onClick = viewModel::driveLogout)
+                        SettingRow(
+                            title = "Open PDF folder in Drive",
+                            subtitle = null,
+                            onClick = {
+                                viewModel.driveFolderUrl { url ->
+                                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            },
+                        )
                     }
                     RowDivider()
                     SwitchRow(
@@ -430,12 +444,11 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 SettingsGroup("About") {
                     SettingRow(
                         title = "Fucknotes",
-                        subtitle = "Version ${versionName(context)} · notes stay on this device",
+                        subtitle = "Version ${versionName(context)}",
                         onClick = {},
                     )
                     Text(
-                        "Notes, folders, tags, ink and backups all live on this device. " +
-                            "Nothing is uploaded unless you log in with Drive.",
+                        "Notes are stored on this device. Sync and PDF copies use your Google Drive when you turn them on.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 16.dp),

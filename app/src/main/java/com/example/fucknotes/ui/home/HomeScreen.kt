@@ -2,10 +2,7 @@ package com.example.fucknotes.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -106,34 +103,7 @@ fun HomeScreen(
         ActivityResultContracts.CreateDocument(BackupManager.MIME)
     ) { uri -> if (uri != null) checkBackup("Export backup") { viewModel.backupTo(uri) } }
 
-    // Google's account and consent sheet, when Drive is used for the first time.
-    val driveConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        viewModel.driveConsentResult(result.data)
-    }
-    val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
-    val driveControl: @Composable () -> Unit = {
-        DriveAction(
-            email = state.settings.driveEmail,
-            status = driveStatus,
-            lastSyncAt = state.settings.driveLastSyncAt,
-            lastError = state.settings.driveLastError,
-            autoSync = state.settings.driveAutoSync,
-            onLogin = { viewModel.driveLogin { intent -> driveConsent.launch(IntentSenderRequest.Builder(intent).build()) } },
-            onSyncNow = viewModel::driveSyncNow,
-            onRestore = viewModel::driveRestore,
-            onOpenFolder = {
-                viewModel.driveFolderUrl { url ->
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        scope.launch { snackbar.showSnackbar("Install Drive or a browser to open this folder") }
-                    }
-                }
-            },
-            onAutoSync = viewModel::setDriveAutoSync,
-            onLogout = viewModel::driveLogout,
-        )
-    }
+    val driveControl: @Composable () -> Unit = { DriveAction(viewModel.sync) }
 
     val exportVisiblePdf: () -> Unit = { exportTarget = viewModel.exportTarget() }
     val exportSelectedPdf: () -> Unit = {

@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
@@ -171,13 +172,15 @@ internal fun InkSurface(
     /** What to draw while stored ink is on its way; tools always work on [strokes]. */
     shownStrokes: () -> List<InkStroke> = strokes,
     load: () -> InkLoad = { InkLoad.Done },
+    contentVersion: Long = 0,
+    onWetInk: (Boolean) -> Unit = {},
 ) {
     camera.density = LocalDensity.current.density
 
     val strokeIndex = remember { StrokeIndex() }
     val renderer = remember { CanvasStrokeRenderer.create() }
     val createdPageCount = pageCount().coerceAtLeast(1)
-    val layers = if (notebook) rememberInkLayers(shownStrokes, load, camera, pageSpec, createdPageCount, darkReader) else null
+    val layers = if (notebook) rememberInkLayers(shownStrokes, load, camera, pageSpec, createdPageCount, darkReader, contentVersion) else null
 
     // The gesture loop reads these on every event; holding them in updated state keeps the pointer
     // coroutine alive when the user simply picks a different pen.
@@ -261,9 +264,12 @@ internal fun InkSurface(
     // Finished strokes leave in daylight colour whatever they were drawn in. One stable lambda,
     // for the same reason as nextBrush: a fresh one would rebuild the wet-ink surface.
     val currentOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
+    val currentOnWetInk by rememberUpdatedState(onWetInk)
+    val handoff = remember { WetInkHandoff { currentOnWetInk(it) } }
     val finishInDaylight = remember {
         { finished: List<Stroke> ->
             if (!currentReadOnly) currentOnStrokesFinished(finished.map { it.daylight() })
+            handoff.finished(finished.size)
         }
     }
 
@@ -672,6 +678,19 @@ internal fun InkSurface(
                     }
                 }
             } else Modifier)
+        .then(if (enabled && !readOnly) Modifier.pointerInput(handoff) {
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val initial = awaitPointerEvent(PointerEventPass.Initial)
+                        handoff.beforeAuthoring(initial)
+                        handoff.afterAuthoring(awaitPointerEvent(PointerEventPass.Final))
+                    }
+                }
+            } finally {
+                handoff.reset()
+            }
+        } else Modifier)
     ) {
         // A page is measured in points, so it exports as a PDF page one-to-one; the camera scales
         // it to whatever window it is being written in.
@@ -812,6 +831,45 @@ internal fun InkSurface(
         DrawingToolOverlay(drawingOverlay, camera)
 
     }
+}
+
+/**
+ * A pen lift can precede Ink's finished-strokes callback by several frames. Keep the note busy
+ * from the unconsumed down through that handoff, and release cancelled pointers separately.
+ */
+private class WetInkHandoff(private val onBusy: (Boolean) -> Unit) {
+    private val pointers = mutableSetOf<PointerId>()
+    private var finishing = 0
+
+    fun beforeAuthoring(event: PointerEvent) {
+        event.changes.forEach { pointer ->
+            when {
+                pointer.isConsumed -> pointers.remove(pointer.id)
+                pointer.pressed && !pointer.previousPressed -> pointers.add(pointer.id)
+                !pointer.pressed && pointers.remove(pointer.id) -> finishing++
+            }
+        }
+        report()
+    }
+
+    fun afterAuthoring(event: PointerEvent) {
+        event.changes.filter { it.pressed && !it.previousPressed && !it.isConsumed }
+            .forEach { pointers.remove(it.id) }
+        report()
+    }
+
+    fun finished(count: Int) {
+        finishing = (finishing - count).coerceAtLeast(0)
+        report()
+    }
+
+    fun reset() {
+        pointers.clear()
+        finishing = 0
+        report()
+    }
+
+    private fun report() = onBusy(pointers.isNotEmpty() || finishing > 0)
 }
 
 // ---- eraser ----------------------------------------------------------------
