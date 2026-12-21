@@ -1,6 +1,7 @@
 package com.example.fucknotes.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -60,6 +61,9 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Tells Android when the shelf, not just its frame, is there: `am start -W` and the profile
+    // that ART records for the next start both follow it.
+    ReportDrawnWhen { !state.loading }
     val context = LocalContext.current
     val message by viewModel.message.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)

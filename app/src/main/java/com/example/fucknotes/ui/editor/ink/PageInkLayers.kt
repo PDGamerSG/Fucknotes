@@ -90,6 +90,17 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
     /** Moves on whenever a layer arrives, so the page on screen takes it up. */
     private var version by mutableIntStateOf(0)
 
+    /** Whether this frame shows a page from its picture, and whether it lacks one still being built. */
+    var showing = false
+        private set
+    var waiting = false
+        private set
+
+    fun beginFrame() {
+        showing = false
+        waiting = false
+    }
+
     private val previews = HashMap<Int, Layer>()
     private val sharps = HashMap<Int, Layer>()
     private val running = HashSet<Int>()
@@ -220,6 +231,7 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
             canvas.restore()
         }
         for (ink in layer.tail) renderer.draw(canvas, ink.shown(), transform)
+        showing = true
         return true
     }
 
@@ -236,6 +248,7 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
         index.forEachVisible(snapshot, WorldRect(0f, top, spec.widthDp, top + spec.heightDp)) { stroke, _, _ -> ink.add(stroke) }
         if (ink.size <= LIVE_STROKES) { live += page; return false }
         inkLayerMisses++
+        waiting = true
         for (stroke in ink.takeLast(MAX_TAIL)) renderer.draw(canvas, stroke.shown(), transform)
         return true
     }

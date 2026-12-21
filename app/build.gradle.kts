@@ -36,6 +36,16 @@ android {
             // updated back by a debug build. Swap in a real keystore before publishing.
             signingConfig = signingConfigs.getByName("debug")
         }
+        // The release build under another name, for measuring beside an installed Fucknotes. It
+        // holds generated notes only and listens for the app's milestones: see `tools-bench/`.
+        create("bench") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".bench"
+            versionNameSuffix = "-bench"
+            matchingFallbacks += "release"
+            proguardFiles("bench-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

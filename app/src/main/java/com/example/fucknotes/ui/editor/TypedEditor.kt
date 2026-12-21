@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,6 +58,7 @@ import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.media.AudioRecorder
 import com.example.fucknotes.ui.components.PaperBackground
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.ui.common.paperColorOr
 import com.example.fucknotes.ui.editor.ink.DefaultRuleColor
 import com.example.fucknotes.ui.editor.ink.NightPalette
@@ -79,6 +81,7 @@ fun TypedEditor(
     modifier: Modifier = Modifier,
     inkOverlay: @Composable BoxScope.() -> Unit = {},
 ) {
+    LaunchedEffect(Unit) { Milestones.reach("page"); Milestones.reach("ready") }
     Column(
         modifier
             .fillMaxSize()

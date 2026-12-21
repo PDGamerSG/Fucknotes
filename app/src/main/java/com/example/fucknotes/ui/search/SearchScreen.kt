@@ -38,6 +38,7 @@ import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.ui.components.EmptyState
 import com.example.fucknotes.ui.home.NoteRow
 import androidx.compose.foundation.clickable
+import com.example.fucknotes.ui.common.Milestones
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,6 +78,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun setQuery(value: String) {
+        Milestones.reach("query")
         _query.value = value
     }
 
@@ -98,6 +100,7 @@ fun SearchScreen(
     val focus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(results) { if (results.isNotEmpty()) Milestones.reach("results ${results.size}") }
 
     Scaffold(
         topBar = {

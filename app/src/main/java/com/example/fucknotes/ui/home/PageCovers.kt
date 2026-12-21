@@ -22,6 +22,7 @@ import com.example.fucknotes.data.ink.PageSpec
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.media.MediaStore
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.ui.editor.ink.PageInkStore
 import com.example.fucknotes.ui.editor.ink.drawPageImage
 import com.example.fucknotes.ui.editor.ink.forDarkReader
@@ -150,6 +151,7 @@ internal fun rememberCover(note: NoteEntity, dark: Boolean): Bitmap? {
     var cover by remember(note.id, dark, version) { mutableStateOf(PageCovers.ready(note, dark, version)) }
     LaunchedEffect(note.id, note.updatedAt, note.locked, dark, version) {
         cover = if (note.locked) null else PageCovers.load(context, note, dark, version)
+        Milestones.reach("cover")
     }
     return cover
 }

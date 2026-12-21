@@ -59,6 +59,7 @@ import com.example.fucknotes.data.ink.dotStride
 import com.example.fucknotes.data.ink.paperPitch
 import com.example.fucknotes.data.ink.paperStart
 import com.example.fucknotes.data.ink.PageSpec
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.data.model.FingerInputMode
 import com.example.fucknotes.data.model.InkTool
 import com.example.fucknotes.data.model.PaperStyle
@@ -772,6 +773,7 @@ internal fun InkSurface(
         PageImages(attachments, camera, pageSpec, notebook, darkReader, held = remember(pictures) { { pictures?.selected } })
 
         // Dry ink.
+        val seen = remember(contentVersion) { SeenInk() }
         Canvas(Modifier.fillMaxSize()) {
             val matrix = camera.worldToScreen()
             val viewport = camera.visibleWorldBounds(size.width, size.height)
@@ -783,6 +785,7 @@ internal fun InkSurface(
                 // wet ink stays under the pen.
                 if (notebook) {
                     val dry = shownStrokes()
+                    layers?.beginFrame()
                     // Clipped page by page, so ink never appears to run off the sheet onto the desk.
                     forEachVisiblePage(camera, pageHeightDp, size.height) { top ->
                         if (top >= pageCount().coerceAtLeast(1) * NotebookLayout.strideOf(pageSpec)) return@forEachVisiblePage
@@ -816,6 +819,7 @@ internal fun InkSurface(
                         }
                         native.restore()
                     }
+                    seen.drawn(loading = load().loading, whole = dry.isNotEmpty() || layers?.showing == true, waiting = layers?.waiting == true)
                     return@drawIntoCanvas
                 }
                 native.save()
@@ -832,6 +836,7 @@ internal fun InkSurface(
                     if (moving) native.restore()
                 }
                 native.restore()
+                seen.drawn(loading = load().loading, whole = currentStrokes().isNotEmpty(), waiting = false)
             }
         }
 
@@ -868,6 +873,18 @@ internal fun InkSurface(
 
         if (pictures != null && !readOnly) PictureOverlay(pictures, camera) { sheet() }
 
+    }
+}
+
+/** Announces, once each, that the opening page is on screen and that all of its ink is there. */
+private class SeenInk {
+    private var page = false
+    private var ready = false
+
+    fun drawn(loading: Boolean, whole: Boolean, waiting: Boolean) {
+        if (ready || waiting) return
+        if (!page && (whole || !loading)) { page = true; Milestones.reach("page") }
+        if (!loading) { ready = true; Milestones.reach("ready") }
     }
 }
 

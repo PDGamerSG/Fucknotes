@@ -48,6 +48,7 @@ import com.example.fucknotes.media.AudioRecorder
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.media.PictureBaker
 import com.example.fucknotes.reminder.ReminderScheduler
+import com.example.fucknotes.ui.common.Milestones
 import androidx.compose.runtime.derivedStateOf
 import com.example.fucknotes.ui.editor.ink.InkBuilders
 import com.example.fucknotes.ui.editor.ink.InkLoad
@@ -1337,6 +1338,7 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             val s = _state.value
             val savingRevision = revision
             if (!s.loaded || s.removed || savedRevision == savingRevision) return@withLock
+            Milestones.reach("save-begin")
             val snapshot = strokes
             val snapshotPageCount = pageCount
             val snapshotExplicitPages = pagesExplicitlyCreated
@@ -1380,6 +1382,7 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                 if (next != existing) repo.save(next)
             }
             savedRevision = savingRevision
+            Milestones.reach("save-end")
             reportBusy()
         }
     }
