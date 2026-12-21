@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.fucknotes.ServiceLocator
@@ -44,12 +46,17 @@ import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.export.NoteExporter
 import com.example.fucknotes.media.AudioRecorder
 import com.example.fucknotes.media.MediaStore
+import com.example.fucknotes.media.PictureBaker
 import com.example.fucknotes.reminder.ReminderScheduler
 import androidx.compose.runtime.derivedStateOf
 import com.example.fucknotes.ui.editor.ink.InkBuilders
 import com.example.fucknotes.ui.editor.ink.InkLoad
 import com.example.fucknotes.ui.editor.ink.PageInkStore
+import com.example.fucknotes.ui.editor.ink.PictureGeometry
+import com.example.fucknotes.ui.editor.ink.Sheet
+import com.example.fucknotes.ui.editor.ink.loadPageImage
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -189,8 +196,14 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
      * Snapshots share their [InkStroke] elements, so a step costs one list header rather than a
      * copy of the ink; that buys correct undo for erases and clears, not just for the last stroke.
      */
-    private val undoStack = ArrayDeque<List<InkStroke>>()
-    private val redoStack = ArrayDeque<List<InkStroke>>()
+    /** One step back: the ink as it was, or one picture as it was and as it became. */
+    private sealed interface Step {
+        class Ink(val strokes: List<InkStroke>) : Step
+        class Picture(val before: AttachmentEntity?, val after: AttachmentEntity?) : Step
+    }
+
+    private val undoStack = ArrayDeque<Step>()
+    private val redoStack = ArrayDeque<Step>()
 
     private val saveMutex = Mutex()
     private var saveJob: Job? = null
@@ -266,7 +279,9 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             built.filterNotNull()
         }
         // History recorded meanwhile knew only the new strokes; the stored ones were there too.
-        for (stack in listOf(undoStack, redoStack)) for (i in stack.indices) stack[i] = stored + stack[i]
+        for (stack in listOf(undoStack, redoStack)) for (i in stack.indices) {
+            (stack[i] as? Step.Ink)?.let { stack[i] = Step.Ink(stored + it.strokes) }
+        }
         strokes = if (strokes.isEmpty()) stored else stored + strokes
         early = emptyList()
         inkLoad = InkLoad(loading = false, store = pictures, stored = stored.size)
@@ -336,7 +351,8 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             if (version == contentVersion) showNote(note, appDark, cached, stored, opening = true)
         }
         repo.observeAttachments(noteId)
-            .onEach { list -> _state.value = _state.value.copy(attachments = list) }
+            // Mid-write the list is older than the page; the last write reads it again.
+            .onEach { list -> if (pictureWrites == 0) _state.value = _state.value.copy(attachments = list) }
             .launchIn(viewModelScope)
         repo.observeTagsForNote(noteId)
             .onEach { list -> _state.value = _state.value.copy(tags = list) }
@@ -413,7 +429,8 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     }
 
     private fun reportBusy() {
-        openEditor.busy = revision != savedRevision || wetInk || editingPages || _state.value.recording
+        openEditor.busy = revision != savedRevision || wetInk || editingPages || pictureWrites > 0 ||
+            _state.value.recording
     }
 
     // ---- text --------------------------------------------------------------
@@ -797,15 +814,17 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     }
 
     fun undo() = editSelection {
-        val previous = undoStack.removeLastOrNull() ?: return@editSelection
-        redoStack.addLast(strokes)
-        applyStrokes(previous)
+        when (val step = undoStack.removeLastOrNull() ?: return@editSelection) {
+            is Step.Ink -> { redoStack.addLast(Step.Ink(strokes)); applyStrokes(step.strokes) }
+            is Step.Picture -> { redoStack.addLast(step); storePicture(step.after, step.before); refreshHistory() }
+        }
     }
 
     fun redo() = editSelection {
-        val next = redoStack.removeLastOrNull() ?: return@editSelection
-        undoStack.addLast(strokes)
-        applyStrokes(next)
+        when (val step = redoStack.removeLastOrNull() ?: return@editSelection) {
+            is Step.Ink -> { undoStack.addLast(Step.Ink(strokes)); applyStrokes(step.strokes) }
+            is Step.Picture -> { undoStack.addLast(step); storePicture(step.before, step.after); refreshHistory() }
+        }
     }
 
     fun clearInk() = editSelection {
@@ -814,10 +833,15 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
         applyStrokes(emptyList())
     }
 
-    private fun pushUndo() {
-        undoStack.addLast(strokes)
+    private fun pushUndo(step: Step = Step.Ink(strokes)) {
+        undoStack.addLast(step)
         while (undoStack.size > MAX_UNDO_DEPTH) undoStack.removeFirst()
         redoStack.clear()
+    }
+
+    private fun refreshHistory() {
+        canUndoInk = undoStack.isNotEmpty()
+        canRedoInk = redoStack.isNotEmpty()
     }
 
     /**
@@ -826,8 +850,7 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
      */
     private fun applyStrokes(next: List<InkStroke>) {
         strokes = next
-        canUndoInk = undoStack.isNotEmpty()
-        canRedoInk = redoStack.isNotEmpty()
+        refreshHistory()
         recountPages()
         inkDirty = true
         scheduleSave()
@@ -907,9 +930,10 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
 
     // ---- attachments -------------------------------------------------------
 
-    fun attachImage(uri: Uri, pageIndex: Int = 0) = viewModelScope.launch {
-        importPageImage(uri, pageIndex)
-    }
+    /** Puts a picture on the page around [centre], in world units, and reports it once it is there. */
+    internal fun attachImage(
+        uri: Uri, pageIndex: Int = 0, centre: Offset? = null, view: Rect? = null, onAdded: (AttachmentEntity) -> Unit = {},
+    ) = viewModelScope.launch { importPageImage(uri, pageIndex, centre, view, onAdded) }
 
     /** Inserts a full-page image immediately after [afterPage], shifting later notebook content. */
     fun insertImagePage(uri: Uri, afterPage: Int, onInserted: (Int) -> Unit = {}) = openEditor.edit {
@@ -1001,7 +1025,9 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
         }
     }
 
-    private suspend fun importPageImage(uri: Uri, pageIndex: Int) {
+    private suspend fun importPageImage(
+        uri: Uri, pageIndex: Int, centre: Offset?, view: Rect?, onAdded: (AttachmentEntity) -> Unit,
+    ) {
         val file = MediaStore.importImage(getApplication<Application>(), uri)
         if (file == null) {
             emit("That image could not be read")
@@ -1014,13 +1040,24 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
                 }
-                com.example.fucknotes.media.pageImage(noteId, file,
-                    if (s.type == NoteType.NOTEBOOK) pageIndex.coerceIn(0, pageCount - 1) else 0,
-                    s.page, bounds.outWidth, bounds.outHeight)
+                val sheet = Sheet(s.page, s.type == NoteType.NOTEBOOK, pageCount)
+                val page = sheet.pageRect(pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                    ?: view ?: Rect(0f, 0f, s.page.widthDp, s.page.heightDp)
+                val at = centre?.let { if (sheet.notebook) Offset(page.center.x, it.y.coerceIn(page.top, page.bottom - 1f)) else it } ?: page.center
+                PictureGeometry.laidOn(
+                    AttachmentEntity(noteId = noteId, path = file.absolutePath, type = AttachmentType.IMAGE),
+                    PictureGeometry.landing(bounds.outWidth, bounds.outHeight, at, page, sheet, view), sheet,
+                )
             } else AttachmentEntity(noteId = noteId, path = file.absolutePath, type = AttachmentType.IMAGE)
             // Finish the database handoff before cancellation can trigger file cleanup.
-            withContext(NonCancellable) { repo.addAttachment(attachment) }
-            emit("Image added")
+            val added = withContext(NonCancellable) { attachment.copy(id = repo.addAttachment(attachment)) }
+            if (added.pageIndex != null) {
+                showPicture(null, added)
+                pushUndo(Step.Picture(null, added))
+                refreshHistory()
+                emit("Drag a corner to resize the picture")
+                onAdded(added)
+            } else emit("Image added")
         } catch (error: Exception) {
             file.delete()
             if (error is kotlinx.coroutines.CancellationException) throw error
@@ -1028,17 +1065,115 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
         }
     }
 
-    fun attachCameraPhoto(file: File, pageIndex: Int = 0) = viewModelScope.launch {
+    internal fun attachCameraPhoto(
+        file: File, pageIndex: Int = 0, centre: Offset? = null, view: Rect? = null, onAdded: (AttachmentEntity) -> Unit = {},
+    ) = viewModelScope.launch {
         try {
             // Camera images need the same EXIF correction, bounded decoding and placement as
             // gallery images; keeping the original JPEG bypassed all three.
-            importPageImage(Uri.fromFile(file), pageIndex)
+            importPageImage(Uri.fromFile(file), pageIndex, centre, view, onAdded)
         } finally { file.delete() }
     }
 
-    fun updatePageImage(image: AttachmentEntity) = viewModelScope.launch {
-        if (image.noteId != noteId || image.pageIndex == null) return@launch
-        repo.updateAttachment(image)
+    // ---- pictures on the page ----------------------------------------------
+
+    private val pictureLock = Mutex()
+    private var pictureWrites = 0
+
+    /** Files taken off the page this session. An undo may want them back, so they go with the editor. */
+    private val retiredFiles = mutableSetOf<String>()
+
+    /** A picture was moved or resized: one undo step, on the page at once. */
+    fun changePicture(before: AttachmentEntity, after: AttachmentEntity) = editSelection {
+        if (before == after || after.noteId != noteId) return@editSelection
+        pushUndo(Step.Picture(before, after))
+        storePicture(before, after)
+        refreshHistory()
+    }
+
+    fun removePicture(image: AttachmentEntity) = editSelection {
+        pushUndo(Step.Picture(image, null))
+        storePicture(image, null)
+        refreshHistory()
+    }
+
+    /** A copy a little down and across, sharing the file. */
+    fun duplicatePicture(image: AttachmentEntity, onDone: (AttachmentEntity?) -> Unit) = viewModelScope.launch {
+        val sheet = sheet()
+        val rect = PictureGeometry.rectOf(image, sheet).translate(16f, 16f)
+        val copy = PictureGeometry.laidOn(image.copy(id = 0, createdAt = System.currentTimeMillis()), rect, sheet)
+        val added = withContext(NonCancellable) { copy.copy(id = repo.addAttachment(copy)) }
+        showPicture(null, added)
+        pushUndo(Step.Picture(null, added))
+        refreshHistory()
+        onDone(added)
+    }
+
+    internal fun cropPicture(image: AttachmentEntity, crop: Rect, onDone: (AttachmentEntity?) -> Unit) =
+        rebake(image, crop, 0, onDone) { PictureGeometry.cropped(it, crop) }
+
+    internal fun turnPicture(image: AttachmentEntity, onDone: (AttachmentEntity?) -> Unit) =
+        rebake(image, null, 1, onDone) { PictureGeometry.turned(it, sheet()) }
+
+    private fun rebake(
+        image: AttachmentEntity, crop: Rect?, quarterTurns: Int, onDone: (AttachmentEntity?) -> Unit, shape: (Rect) -> Rect,
+    ) = viewModelScope.launch {
+        val file = PictureBaker.bake(getApplication<Application>(), File(image.path), crop, quarterTurns)
+        // The page may have been rearranged, or the picture removed, while the file was written.
+        val current = _state.value.attachments.firstOrNull { it.id == image.id }
+        if (file == null || current != image) {
+            file?.delete()
+            if (file == null) emit("That picture could not be changed")
+            onDone(null)
+            return@launch
+        }
+        loadPageImage(file.absolutePath)
+        val sheet = sheet()
+        val next = PictureGeometry.laidOn(image.copy(path = file.absolutePath), shape(PictureGeometry.rectOf(image, sheet)), sheet)
+        changePicture(image, next)
+        onDone(next)
+    }
+
+    private fun sheet() = _state.value.let { Sheet(it.page, it.type == NoteType.NOTEBOOK, pageCount) }
+
+    private fun showPicture(from: AttachmentEntity?, to: AttachmentEntity?) {
+        val list = _state.value.attachments
+        val next = when {
+            to == null -> list.filterNot { it.id == from?.id }
+            list.any { it.id == to.id } -> list.map { if (it.id == to.id) to else it }
+            else -> (list + to).sortedBy { it.createdAt }
+        }
+        _state.value = _state.value.copy(attachments = next)
+    }
+
+    /**
+     * Shows the change now and writes it behind. Writes keep the order they were made in and
+     * outlive the editor, so a picture dropped a moment before leaving stays where it was put.
+     */
+    private fun storePicture(from: AttachmentEntity?, to: AttachmentEntity?) {
+        showPicture(from, to)
+        if (from != null && from.path != to?.path) retiredFiles += from.path
+        pictureWrites++
+        ServiceLocator.persistenceScope().launch(start = CoroutineStart.UNDISPATCHED) {
+            pictureLock.withLock {
+                runCatching {
+                    when {
+                        from != null && to != null -> repo.updateAttachment(to)
+                        to != null -> repo.putAttachment(to)
+                        from != null -> repo.detachAttachment(from)
+                    }
+                }
+                    .onFailure { android.util.Log.e("NotesSave", "Could not save a picture of note $noteId", it) }
+            }
+            withContext(Dispatchers.Main) {
+                if (pictureWrites == 1) {
+                    val stored = repo.attachmentsForNote(noteId)
+                    if (pictureWrites == 1) _state.value = _state.value.copy(attachments = stored)
+                }
+                pictureWrites--
+                reportBusy()
+            }
+        }
     }
 
     fun removeAttachment(attachment: AttachmentEntity) = viewModelScope.launch {
@@ -1251,6 +1386,9 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
 
     override fun onCleared() {
         saveJob?.cancel()
+        if (retiredFiles.isNotEmpty()) ServiceLocator.persistenceScope().launch {
+            pictureLock.withLock { repo.deleteUnusedFiles(retiredFiles) }
+        }
         recordingTicker?.cancel()
         if (recorder.isRecording) recorder.cancel()
         openEditor.edit {

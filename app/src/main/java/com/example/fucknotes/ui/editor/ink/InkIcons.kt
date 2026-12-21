@@ -52,6 +52,11 @@ internal object InkIcons {
     val Trash by icon("M4.5 7H19.5M9.5 7V5.2a1.2 1.2 0 0 1 1.2 -1.2h2.6a1.2 1.2 0 0 1 1.2 1.2V7" +
         "M6.5 7L7.3 18a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2 -1.9L17.5 7M10.3 11V16M13.7 11V16")
 
+    val Crop by icon("M7 3.5V14.8a2.2 2.2 0 0 0 2.2 2.2H20.5M3.5 7H14.8a2.2 2.2 0 0 1 2.2 2.2V20.5", tone = box(7f, 7f, 10f, 10f, 2.2f))
+    val Turn by icon("M18.9 13.2a7 7 0 1 1 -2.1 -5.9L18.8 9.2M18.9 5V9.3H14.6")
+    val FitPage by icon("M4 5V19M20 5V19M7.4 12H16.6M10 9.4L7.4 12L10 14.6M14 9.4L16.6 12L14 14.6")
+    val Done by icon("M5.5 12.6L10 17L18.5 7.6")
+
     private const val BODY = "M8.3 10.5h7.4a2.8 2.8 0 0 1 2.8 2.8v3.9a2.8 2.8 0 0 1 -2.8 2.8h-7.4a2.8 2.8 0 0 1 -2.8 -2.8v-3.9a2.8 2.8 0 0 1 2.8 -2.8Z"
 
     private fun box(x: Float, y: Float, w: Float, h: Float, r: Float) =

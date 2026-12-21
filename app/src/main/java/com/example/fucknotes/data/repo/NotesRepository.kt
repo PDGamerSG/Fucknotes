@@ -453,10 +453,28 @@ class NotesRepository(
         db.pruneMedia(unused)
     }
 
-    suspend fun updateAttachment(attachment: AttachmentEntity) = db.writeTransaction {
-        attachments.update(attachment)
+    /**
+     * Changes a picture that is on its note. False when it is not there any more, as after a sync
+     * replaced the note's pictures: writing it anyway would bring back a second copy.
+     */
+    suspend fun updateAttachment(attachment: AttachmentEntity): Boolean = db.writeTransaction {
+        (attachments.update(attachment) > 0).also { if (it) touch(attachment.noteId) }
+    }
+
+    /** Brings back a picture that was taken off its note, under its own id. */
+    suspend fun putAttachment(attachment: AttachmentEntity) = db.writeTransaction {
+        attachments.upsertAll(listOf(attachment))
         touch(attachment.noteId)
     }
+
+    /** Takes a picture off its note but keeps the file, which an undo may still ask for. */
+    suspend fun detachAttachment(attachment: AttachmentEntity) = db.writeTransaction {
+        attachments.delete(attachment.id)
+        touch(attachment.noteId)
+    }
+
+    /** Deletes the files no note shows any more. */
+    suspend fun deleteUnusedFiles(paths: Collection<String>) = db.pruneMedia(paths)
 
     suspend fun deleteAttachment(attachment: AttachmentEntity) {
         db.writeTransaction {

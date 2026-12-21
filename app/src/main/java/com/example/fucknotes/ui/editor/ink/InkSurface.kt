@@ -174,6 +174,8 @@ internal fun InkSurface(
     load: () -> InkLoad = { InkLoad.Done },
     contentVersion: Long = 0,
     onWetInk: (Boolean) -> Unit = {},
+    /** The picture being moved, resized or cropped; null on a surface that has no pictures. */
+    pictures: PictureEditState? = null,
 ) {
     camera.density = LocalDensity.current.density
 
@@ -203,6 +205,8 @@ internal fun InkSurface(
     val currentOnToggleEraser by rememberUpdatedState(onToggleEraser)
     val currentContentScroll by rememberUpdatedState(contentScroll)
     val currentLasso by rememberUpdatedState(lasso)
+    val currentPictures by rememberUpdatedState(pictures)
+    val currentAttachments by rememberUpdatedState(attachments)
     val currentOnMoveStrokes by rememberUpdatedState(onMoveStrokes)
     val currentOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val currentShape by rememberUpdatedState(shape)
@@ -217,6 +221,7 @@ internal fun InkSurface(
     LaunchedEffect(tool, readOnly) { if (readOnly || tool != InkTool.LASSO) lasso?.clear() }
     val contentScrollOffset = contentScroll?.value
     val haptics = LocalHapticFeedback.current
+    fun sheet() = Sheet(currentPageSpec, currentNotebook, currentPageCount().coerceAtLeast(1))
     val scrollScope = rememberCoroutineScope()
 
     val panContent: (Offset) -> Unit = remember(camera) {
@@ -379,6 +384,30 @@ internal fun InkSurface(
                             continue
                         }
 
+                        val pictureEdit = currentPictures?.takeUnless { currentReading }
+                        if (pictureEdit != null && pictureEdit.handle(
+                                event, camera, sheet(), { currentAttachments },
+                                fingerSelects = currentFingerInputMode != FingerInputMode.DRAW,
+                                scope = scrollScope, holdMs = viewConfiguration.longPressTimeoutMillis,
+                                slopPx = viewConfiguration.touchSlop,
+                                onLifted = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            )
+                        ) {
+                            // The hand under a pen that moves a picture is still a palm afterwards.
+                            val penDown = event.changes.any { it.pressed && it.type == PointerType.Stylus }
+                            event.changes.forEach {
+                                if (!it.pressed) palmIds -= it.id
+                                else if (penDown && it.type != PointerType.Stylus) palmIds += it.id
+                                it.consume()
+                            }
+                            gestureActive = false
+                            gestureTool = null
+                            stylusContactActive = false
+                            lastErasePoint = null
+                            lastTapMs = 0L
+                            continue
+                        }
+
                         val down = event.changes.filter { it.pressed }
                         event.changes.filter { !it.pressed }.forEach { palmIds -= it.id }
                         // A new stylus contact starts its own stroke even while the same palm rests.
@@ -437,8 +466,15 @@ internal fun InkSurface(
                                 lassoState.drag = Offset.Zero
                                 if (drag != Offset.Zero) currentOnMoveStrokes(lassoState.selection, drag.x, drag.y)
                             } else {
+                                // A loop too small to circle anything is a tap: it can pick a picture.
+                                val tapped = lassoState.loop.takeIf { loop ->
+                                    Lasso.bounds(loop)?.let { it.width < Lasso.MIN_LOOP_EXTENT && it.height < Lasso.MIN_LOOP_EXTENT } == true
+                                }?.first()?.takeUnless { currentReading }
                                 lassoState.selection = Lasso.select(lassoState.loop, currentStrokes())
                                 lassoState.loop = emptyList()
+                                if (tapped != null) currentPictures?.let { edit ->
+                                    PictureGeometry.pick(currentAttachments, tapped, sheet())?.let(edit::select)
+                                }
                                 if (lassoState.active) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
                             lassoPointer = null
@@ -733,7 +769,7 @@ internal fun InkSurface(
             }
         }
 
-        PageImages(attachments, camera, pageSpec, notebook, darkReader)
+        PageImages(attachments, camera, pageSpec, notebook, darkReader, held = remember(pictures) { { pictures?.selected } })
 
         // Dry ink.
         Canvas(Modifier.fillMaxSize()) {
@@ -829,6 +865,8 @@ internal fun InkSurface(
         }
 
         DrawingToolOverlay(drawingOverlay, camera)
+
+        if (pictures != null && !readOnly) PictureOverlay(pictures, camera) { sheet() }
 
     }
 }

@@ -192,6 +192,24 @@ private fun EditorContent(
     val inkLoad = remember(viewModel) { { viewModel.inkLoad } }
     val typedLasso = remember(viewModel, viewModel.contentVersion) { com.example.fucknotes.ui.editor.ink.LassoState() }
 
+    val pictures = remember(viewModel, viewModel.contentVersion) { com.example.fucknotes.ui.editor.ink.PictureEditState() }
+    val pictureActions = remember(viewModel) {
+        PictureActions(
+            onChange = viewModel::changePicture,
+            onCrop = { image, part, done -> viewModel.cropPicture(image, part, done) },
+            onTurn = { image, done -> viewModel.turnPicture(image, done) },
+            onDuplicate = { image, done -> viewModel.duplicatePicture(image, done) },
+            onRemove = viewModel::removePicture,
+        )
+    }
+    // A note just made from a picture opens ready to size it.
+    LaunchedEffect(state.attachments) {
+        state.attachments.firstOrNull { it.pageIndex != null && it.id == NewPicture.id }?.let {
+            NewPicture.id = null
+            pictures.select(it)
+        }
+    }
+
     var overflow by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
     var showPaper by remember { mutableStateOf(false) }
@@ -228,7 +246,7 @@ private fun EditorContent(
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            viewModel.attachImage(it, camera.pageAtCentre(state.page))
+            viewModel.attachImage(it, camera.pageAtCentre(state.page), camera.centre(), camera.view(), pictures::select)
         }
     }
     val pickImagePage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -244,7 +262,9 @@ private fun EditorContent(
     ) { success ->
         val file = pendingCameraPath?.let { java.io.File(it) }
         pendingCameraPath = null
-        if (success && file != null) viewModel.attachCameraPhoto(file, camera.pageAtCentre(state.page))
+        if (success && file != null) viewModel.attachCameraPhoto(
+            file, camera.pageAtCentre(state.page), camera.centre(), camera.view(), pictures::select,
+        )
         else file?.delete()
     }
 
@@ -300,7 +320,8 @@ private fun EditorContent(
     // mode, an edge swipe or a stray back press is a hand on the page, not an instruction, so it
     // is swallowed here; the lock button is the way out of those modes.
     androidx.activity.compose.BackHandler(enabled = penButtonsEnabled) {
-        if (focusMode) focusMode = false
+        if (pictures.active) pictures.stepBack()
+        else if (focusMode) focusMode = false
         else if (chrome == EditorChrome.FULL) leaveNote()
     }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) {
@@ -506,6 +527,8 @@ private fun EditorContent(
                     onRemoveAttachment = viewModel::removeAttachment,
                     onMore = { overflow = true },
                     inputTool = viewModel::inputTool,
+                    pictures = pictures,
+                    pictureActions = pictureActions,
                 )
 
                 // Anchored under the quick bar, where the button that opens it sits.
@@ -668,8 +691,8 @@ private fun EditorContent(
         val index = if (state.type == NoteType.NOTEBOOK) camera.pageAtCentre(state.page)
             .coerceIn(0, (viewModel.pageCount - 1).coerceAtLeast(0)) else 0
         PageImagesSheet(
-            images = state.attachments.filter { it.pageIndex == index }, page = state.page,
-            onChange = viewModel::updatePageImage, onRemove = viewModel::removeAttachment,
+            images = state.attachments.filter { it.pageIndex == index },
+            onEdit = { showPageImages = false; pictures.select(it) }, onRemove = viewModel::removePicture,
             onDismiss = { showPageImages = false },
         )
     }

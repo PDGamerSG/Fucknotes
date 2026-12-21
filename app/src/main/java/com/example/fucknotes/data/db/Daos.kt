@@ -324,7 +324,7 @@ interface AttachmentDao {
     suspend fun insert(attachment: AttachmentEntity): Long
 
     @Update
-    suspend fun update(attachment: AttachmentEntity)
+    suspend fun update(attachment: AttachmentEntity): Int
 
     @Upsert
     suspend fun upsertAll(attachments: List<AttachmentEntity>)

@@ -38,6 +38,17 @@ private val imageCache = object : LruCache<String, Bitmap>(
     override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
 }
 
+/** Decodes one picture into the cache, so it can be shown without a gap. */
+internal suspend fun loadPageImage(path: String, maxEdge: Int = 2048): Bitmap? = withContext(Dispatchers.IO) {
+    val key = "$path:$maxEdge"
+    imageCache.get(key) ?: runCatching {
+        MediaStore.decodeImage(File(path), maxEdge).also {
+            it.prepareToDraw()
+            imageCache.put(key, it)
+        }
+    }.getOrNull()
+}
+
 /** Only visible pages are decoded; a long PDF never allocates a bitmap for every page. */
 @Composable
 internal fun rememberPageImages(attachments: List<AttachmentEntity>, maxEdge: Int = 2048): Map<Long, Bitmap> {
@@ -52,15 +63,7 @@ internal fun rememberPageImages(attachments: List<AttachmentEntity>, maxEdge: In
         }
         value = ready.toMap()
         for (image in missing) {
-            val key = "${image.path}:$maxEdge"
-            val bitmap = withContext(Dispatchers.IO) {
-                imageCache.get(key) ?: runCatching {
-                    MediaStore.decodeImage(File(image.path), maxEdge).also {
-                        it.prepareToDraw()
-                        imageCache.put(key, it)
-                    }
-                }.getOrNull()
-            } ?: continue
+            val bitmap = loadPageImage(image.path, maxEdge) ?: continue
             ready[image.id] = bitmap
             value = ready.toMap()
         }
@@ -75,6 +78,8 @@ internal fun PageImages(
     page: PageSpec,
     notebook: Boolean,
     darkReader: Boolean = false,
+    /** The picture under the hand, as it looks this frame; it stands in for its stored self. */
+    held: () -> AttachmentEntity? = { null },
 ) {
     val byPage = remember(attachments) {
         attachments.filter { it.pageIndex != null && it.pageWidth > 0 && it.pageHeight > 0 }
@@ -91,11 +96,14 @@ internal fun PageImages(
             }
         }
     }
-    val near = remember(byPage, band) {
+    val heldId by remember(held) { derivedStateOf { held()?.id } }
+    val near = remember(byPage, band, heldId) {
         buildList {
             for (i in band) addAll(byPage[i].orEmpty())
             addAll(byPage[band.last + 1].orEmpty())
             addAll(byPage[band.first - 1].orEmpty())
+            // Carried far from the page it is stored on, it still has to be drawn.
+            if (heldId != null && none { it.id == heldId }) attachments.firstOrNull { it.id == heldId }?.let(::add)
         }
     }
     // At overview zoom a viewport can show dozens of pages. Decode at a matching resolution.
@@ -116,7 +124,9 @@ internal fun PageImages(
             val native = canvas.nativeCanvas
             native.save()
             native.concat(camera.worldToScreen())
-            near.forEach { image ->
+            val moving = held()
+            near.forEach { stored ->
+                val image = moving?.takeIf { it.id == stored.id } ?: stored
                 val top = NotebookLayout.topOf(image.pageIndex ?: 0, page) + image.pageY
                 if (!bounds.overlaps(image.pageX, top, image.pageX + image.pageWidth, top + image.pageHeight)) return@forEach
                 bitmaps[image.id]?.let { bitmap -> drawPageImage(native, image, bitmap, page, notebook, darkReader) }
