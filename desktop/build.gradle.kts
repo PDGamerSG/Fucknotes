@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -77,6 +78,12 @@ compose.desktop {
         mainClass = "com.example.fucknotes.desktop.MainKt"
         if (System.getProperty("os.name").startsWith("Mac")) {
             jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
+        }
+        buildTypes.release {
+            proguard { isEnabled.set(false) }
+            // The app runs once while it is packaged, and Java keeps the classes a start needs ready to
+            // use. That run needs a screen, which the machine that builds for Linux does not have.
+            if (!System.getProperty("os.name").startsWith("Linux")) aot { mode = AotMode.AppCdsPrebuild }
         }
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)

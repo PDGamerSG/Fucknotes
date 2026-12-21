@@ -43,7 +43,7 @@ import kotlin.concurrent.thread
 
 @OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
-    val root = dataDirectory()
+    val root = if (rehearsing) Files.createTempDirectory("fucknotes") else dataDirectory()
     val files = args.map { Path.of(it).toAbsolutePath() }.filter(Files::isRegularFile)
     val instance = SingleInstance.claim(root, files) ?: return
     warmUp()
@@ -111,6 +111,7 @@ fun main(args: Array<String>) {
             DesktopTheme(dark, settings.accent, lessMotion || settings.lessMotion) {
                 val colors = LocalColors.current
                 SideEffect { tintTitleBar(window, dark, colors.rail, colors.text) }
+                if (rehearsing) LaunchedEffect(Unit) { rehearse(app); app.quit(null) }
                 CompositionLocalProvider(LocalMagnification provides magnification) { App(app, state) }
             }
         }

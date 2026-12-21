@@ -1,6 +1,13 @@
 package com.example.fucknotes.desktop.run
 
+import com.example.fucknotes.document.DocumentCodec
+import com.example.fucknotes.document.Paragraph
+import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.TableBlock
+import com.example.fucknotes.document.plainText
 import com.example.fucknotes.desktop.coastPicture
+import com.example.fucknotes.desktop.files.DocumentFormat
+import com.example.fucknotes.desktop.files.writeDocument
 import com.example.fucknotes.desktop.dataDirectory
 import com.example.fucknotes.desktop.desktopJson
 import com.example.fucknotes.desktop.platform
@@ -14,6 +21,7 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.EventQueue
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.Toolkit
 import java.awt.Window
 import java.awt.datatransfer.DataFlavor
@@ -30,6 +38,7 @@ import java.awt.event.WindowEvent
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.accessibility.AccessibleContext
 import javax.swing.JFrame
 import javax.swing.JMenu
 import javax.swing.JMenuItem
@@ -96,6 +105,9 @@ private fun saved(root: Path): List<NoteDoc> = Files.walk(root.resolve("librarie
     runCatching { desktopJson.parseToJsonElement(Files.readString(file)).jsonObject["note"]?.let { desktopJson.decodeFromJsonElement<NoteDoc>(it) } }.getOrNull()
 }
 
+/** The first document that was made. */
+private fun document(root: Path): RichDocument = DocumentCodec.decode(saved(root).filter { it.type == "DOCUMENT" }.minBy { it.createdAt }.documentJson)
+
 private class WindowRun(private val output: Path) {
     private val window: JFrame = await("a window") { Window.getWindows().filterIsInstance<JFrame>().firstOrNull { it.isShowing } }
     private val layer: SkiaLayer = await("its canvas") { find<SkiaLayer>(window) }
@@ -153,6 +165,29 @@ private class WindowRun(private val output: Path) {
         Thread.sleep(if (path.last().startsWith("New")) 5_000 else 900)
     }
 
+    /** Finds a part of the window the way a screen reader does, by its name. */
+    private fun named(name: String): Rectangle = await("“$name” in the window") {
+        var found: Rectangle? = null
+        EventQueue.invokeAndWait {
+            fun look(part: AccessibleContext, depth: Int): AccessibleContext? {
+                if (part.accessibleName == name && part.accessibleComponent?.isShowing != false) return part
+                if (depth > 60) return null
+                for (i in 0 until part.accessibleChildrenCount) part.getAccessibleChild(i)?.accessibleContext?.let { look(it, depth + 1) }?.let { return it }
+                return null
+            }
+            val part = look(window.accessibleContext, 0)?.accessibleComponent ?: return@invokeAndWait
+            val corner = canvas.locationOnScreen
+            found = part.locationOnScreen?.let { Rectangle(it.x - corner.x, it.y - corner.y, part.size.width, part.size.height) }
+        }
+        found
+    }
+
+    fun press(name: String, across: Float = 0.5f, down: Float = 0.5f) {
+        val place = named(name)
+        click(place.x + (place.width * across).roundToInt(), place.y + (place.height * down).roundToInt())
+        Thread.sleep(700)
+    }
+
     fun picture(name: String) {
         Thread.sleep(500)
         val bitmap = await("a picture of the window") { var shot: org.jetbrains.skia.Bitmap? = null; EventQueue.invokeAndWait { shot = layer.screenshot() }; shot }
@@ -204,15 +239,41 @@ private class WindowRun(private val output: Path) {
         picture("notebook")
 
         menu("File", "New document")
-        Thread.sleep(2_500)
-        type("Words in a document")
+        type("Words in a document ")
+        key(KeyEvent.VK_B, command = true)
+        type("bold")
+        key(KeyEvent.VK_B, command = true)
         key(KeyEvent.VK_ENTER)
         val sea = Files.write(output.resolve("sea.png"), coastPicture(600, 360)).toFile()
         drop(listOf(sea), Point(middle, 400))
-        await("the picture in the document") { saved(root).firstOrNull { it.type == "DOCUMENT" && it.media.size == 1 && it.body.startsWith("Words in a document") } }
-        check("a dropped picture is in the document", true)
+        val made = await("the picture in the document") { saved(root).firstOrNull { it.type == "DOCUMENT" && it.media.size == 1 } }
+        check("a dropped picture is in the document", made.body.startsWith("Words in a document bold"))
+        press("Insert")
+        press("Table")
+        press("Table size", 0.3f, 0.2f)
+        type("cell")
         Thread.sleep(1_500)
+        type(" gone")
+        menu("Edit", "Undo")
+        val written = await("the table in the document") { document(root).takeIf { d -> d.blocks.any { it is TableBlock } && "cell" in d.plainText() } }
+        Thread.sleep(1_000)
+        check("undo from the menu bar takes the last words back", "gone" !in document(root).plainText())
+        check("what was typed with Command B is bold", written.blocks.filterIsInstance<Paragraph>().first().spans.any { it.format.bold == true })
         picture("document")
+        key(KeyEvent.VK_F, command = true)
+        type("Words")
+        picture("find")
+        check("find in a document leaves the document alone", document(root).plainText().startsWith("Words in a document bold"))
+        key(KeyEvent.VK_ESCAPE)
+
+        val word = output.resolve("Report.docx")
+        writeDocument(document(root), "Report", "Window run", DocumentFormat.DOCX, word) { sha -> Files.walk(root).use { all -> all.filter { sha in it.fileName.toString() && Files.isRegularFile(it) }.findFirst().orElse(null) }?.let(Files::readAllBytes) }
+        drop(listOf(word.toFile()), Point(middle, 400))
+        val back = await("the Word file as a note") { saved(root).filter { it.type == "DOCUMENT" }.takeIf { it.size == 2 }?.maxBy { it.createdAt } }
+        val again = DocumentCodec.decode(back.documentJson)
+        check("a dropped Word file comes back whole", again.plainText() == document(root).plainText() && again.blocks.any { it is TableBlock } && back.media.size == 1)
+        Thread.sleep(2_000)
+        picture("word")
 
         menu("File", "New text note")
         drop(listOf(sea), Point(middle, 400))
@@ -247,11 +308,11 @@ private class WindowRun(private val output: Path) {
     fun again(root: Path) {
         Thread.sleep(4_000)
         picture("again")
-        check("four notes are back", saved(root).count { it.deletedAt == null } == 4)
+        check("five notes are back", saved(root).count { it.deletedAt == null } == 5)
     }
 
     fun other(root: Path) {
-        await("the notes from the other computer") { saved(root).takeIf { it.size == 4 } }
+        await("the notes from the other computer") { saved(root).takeIf { it.size == 5 } }
         val notes = saved(root)
         check("the words arrived", notes.any { it.title == "Window" && it.body.endsWith("last words") })
         check("the ink arrived", notes.any { it.title == "Waves" && it.drawingJson.length > 200 })

@@ -5,6 +5,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.pointer.PointerIcon
+import com.example.fucknotes.document.ui.LocalResizeCursors
+import com.example.fucknotes.document.ui.ResizeCursors
+import java.awt.Cursor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,7 +27,6 @@ import com.example.fucknotes.document.pictures
 import com.example.fucknotes.document.plainText
 import com.example.fucknotes.document.ui.DocumentController
 import com.example.fucknotes.document.ui.DocumentEditor
-import com.example.fucknotes.document.ui.DocumentHost
 import com.example.fucknotes.document.ui.rememberDocumentController
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
@@ -42,7 +46,7 @@ internal fun NoteDoc.with(document: RichDocument, dropPictures: Boolean = false)
 
 /** A document in the shared editor. */
 @Composable
-internal fun DocumentPane(session: NoteSession, host: DocumentHost, night: Boolean, readOnly: Boolean, onController: (DocumentController?) -> Unit) {
+internal fun DocumentPane(session: NoteSession, host: DesktopDocumentHost, night: Boolean, readOnly: Boolean, onController: (DocumentController?) -> Unit) {
     val generation by session.generation.collectAsState()
     var reloads by remember { mutableIntStateOf(0) }
     val opened by produceState<Opened?>(null, generation, reloads) {
@@ -76,9 +80,14 @@ internal fun DocumentPane(session: NoteSession, host: DocumentHost, night: Boole
                 }
             }
         }
-        DocumentEditor(controller, host, Modifier.fillMaxSize(), night)
+        CompositionLocalProvider(LocalResizeCursors provides resizeCursors) { DocumentEditor(controller, host, Modifier.fillMaxSize(), night) }
     }
 }
 
 /** Compared by identity: each reading of the note gets an editor of its own. */
 private class Opened(val from: Int, val document: RichDocument? = null, val problem: String = "")
+
+private val resizeCursors = ResizeCursors(
+    horizontal = PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)), vertical = PointerIcon(Cursor(Cursor.S_RESIZE_CURSOR)),
+    falling = PointerIcon(Cursor(Cursor.SE_RESIZE_CURSOR)), rising = PointerIcon(Cursor(Cursor.NE_RESIZE_CURSOR)), move = PointerIcon(Cursor(Cursor.MOVE_CURSOR)),
+)

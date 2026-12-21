@@ -109,12 +109,8 @@ internal class DesktopDocumentHost(
         else ClipboardContent(text.orEmpty(), html, document, picture)
     }
 
-    /** What was copied on a web page or in Word, with the pictures that came along in it kept as our own. */
-    suspend fun fromPage(html: String): RichDocument {
-        val read = HtmlDocument.read(html) { null }
-        for ((sha, file) in read.media) check(store.addMedia(file.bytes) == sha)
-        return read.document
-    }
+    override suspend fun storeImage(sha256: String, extension: String, bytes: ByteArray): Boolean =
+        runCatching { store.addMedia(bytes) == sha256 }.getOrDefault(false)
 
     /** For other programs, with the pictures inside, as they cannot look into our library. */
     private suspend fun toPage(document: String): String? = runCatching {
