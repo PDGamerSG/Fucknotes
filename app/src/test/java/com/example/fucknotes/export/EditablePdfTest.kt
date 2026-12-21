@@ -96,6 +96,34 @@ class EditablePdfTest {
         }
     }
 
+    @Test fun linksBecomeAnnotationsOnTheirPageAndNothingElseChanges() {
+        val file = File.createTempFile("links", ".pdf")
+        try {
+            val original = minimalPdf()
+            file.writeBytes(original)
+            EditablePdf.link(file, mapOf(0 to listOf(
+                EditablePdf.Link(10f, 20f, 110f, 40f, 842f, "https://example.com/a(b)?q=ü"),
+                EditablePdf.Link(10f, 60f, 50f, 70f, 842f, "mailto:me@example.com"),
+            )))
+            val result = file.readBytes()
+            assertArrayEquals(original, result.copyOfRange(0, original.size))
+            val all = text(result)
+            // PDF counts from the foot of the page.
+            assertTrue(all.contains("/Rect [10.00 802.00 110.00 822.00]"))
+            assertTrue(all.contains("/URI (https://example.com/a\\(b\\)?q=%C3%BC)"))
+            assertTrue(all.contains("/MediaBox [0 0 595 842] /Contents 4 0 R /Annots [5 0 R 6 0 R] >>"))
+            val table = Regex("startxref\\s+(\\d+)\\s+%%EOF\\s*$").find(all)!!.groupValues[1].toInt()
+            assertTrue(all.startsWith("xref\n0 7\n", table))
+            for (number in 1..6) {
+                val entry = table + "xref\n0 7\n".length + number * 20
+                assertTrue("$number", all.startsWith("$number 0 obj", all.substring(entry, entry + 10).toInt()))
+            }
+            // The note's own data can still be attached afterwards.
+            EditablePdf.embed(file, listOf(EditablePdf.Part("note.json", "{}".toByteArray())))
+            assertEquals("{}", EditablePdf.read(file).single().bytes.toString(Charsets.UTF_8))
+        } finally { file.delete() }
+    }
+
     @Test fun partNamesAreKeptPlainSoThePdfStringNeedsNoEscaping() {
         try {
             EditablePdf.embed(minimalPdf(), listOf(EditablePdf.Part("we(ird).json", "{}".toByteArray())))
