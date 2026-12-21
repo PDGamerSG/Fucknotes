@@ -308,15 +308,11 @@ class DocumentViewModel(app: Application, val noteId: Long) : AndroidViewModel(a
         }
     }
 
-    /** Pictures that came inside pasted content, already in a form a document can hold. */
-    internal suspend fun keepPictures(pictures: Collection<DocumentBridge.Picture>) {
+    /** Files a picture that came inside pasted content, already in a form a document can hold, and gives its name. */
+    suspend fun keepPicture(extension: String, bytes: ByteArray): String = withContext(Dispatchers.Main.immediate) {
         edited = true
-        pictures.forEach { picture ->
-            val file = withContext(Dispatchers.IO) {
-                MediaStore.newFile(getApplication(), picture.extension).also { it.writeBytes(picture.bytes) }
-            }
-            documents.addPicture(noteId, file, picture.extension)
-        }
+        val file = withContext(Dispatchers.IO) { MediaStore.newFile(getApplication(), extension).also { it.writeBytes(bytes) } }
+        documents.addPicture(noteId, file, extension)
     }
 
     private suspend fun file(picture: DocumentPictures.Prepared): DocumentCommand.InsertImage {

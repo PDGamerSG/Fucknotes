@@ -31,6 +31,7 @@ internal suspend fun printedPages(document: RichDocument, host: DocumentHost, re
 private class PrintedPages(typesetter: Typesetter, private val layout: DocumentLayout, private val pictures: Map<String, ImageBitmap>) : DocumentPages {
     private val painter = PagePainter(typesetter)
     override val count: Int get() = layout.pages.size
+    override val headingPages: Map<String, Int> get() = layout.headingPages.filterValues { it >= 0 }.mapValues { it.value + 1 }
 
     override fun DrawScope.drawPage(index: Int, night: Boolean) = with(painter) { page(layout, index, PageLook(night) { pictures[it.sha256] }) }
 
