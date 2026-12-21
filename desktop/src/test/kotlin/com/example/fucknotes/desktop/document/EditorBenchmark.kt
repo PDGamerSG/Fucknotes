@@ -17,7 +17,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * How long a key takes in a book of 100,000 words. It prints its numbers; the limits are far above
+ * How long a key takes in a book of 100,000 words. It prints its numbers; the limit is far above
  * them, as other work on the machine must not fail the build. Run with DOCUMENT_BENCHMARK=1.
  */
 class EditorBenchmark {
@@ -36,16 +36,49 @@ class EditorBenchmark {
         for (place in listOf(0.0, 0.5, 0.98)) {
             val block = document.blocks.drop((document.blocks.size * place).toInt()).first { it is Paragraph && it.text.length > 100 }
             var state = EditState.open(document).copy(selection = DocSelection(DocPosition(block.id, 40)))
-            val times = LongArray(400) {
-                val start = System.nanoTime()
-                state = state.insertText(if (it % 6 == 5) " " else "e")
-                layout = engine.layOut(state.document, layout, now = true)
-                System.nanoTime() - start
-            }.drop(100).sorted()
+            val times = List(400) {
+                timed {
+                    state = state.insertText(if (it % 6 == 5) " " else "e")
+                    layout = engine.layOut(state.document, layout, now = true)
+                }
+            }.drop(100)
             assertTrue(layout.complete)
-            println("[key at ${(place * 100).toInt()} %] median ${ms(times[times.size / 2])} ms, 95 % under ${ms(times[times.size * 95 / 100])} ms, worst ${ms(times.last())} ms")
-            assertTrue(ms(times[times.size / 2]).toDouble() < 50)
+            report("key at ${(place * 100).toInt()} %", times)
         }
+    }
+
+    /** The whole way of a key through the open editor: document, history, layout, counts. */
+    @Test fun typingInTheOpenEditor() {
+        assumeTrue(System.getenv("DOCUMENT_BENCHMARK") != null)
+        for ((name, document) in listOf("one line" to words("Hello"), "100,000 words" to longDocument(100_000))) desk(document) {
+            editing.select(DocSelection(DocPosition(document.blocks.let { it[it.size * 2 / 5 / 40 * 40 + 5.coerceAtMost(it.size - 1)] }.id, 0)))
+            ui.waitForIdle()
+            val times = List(150) {
+                var spent = 0L to 0L
+                ui.runOnIdle { spent = timed { editing.type(if (it % 6 == 5) " " else "e") } }
+                ui.waitForIdle()
+                spent
+            }.drop(50)
+            report("key in the editor, $name", times)
+        }
+    }
+
+    private val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+
+    /** Time this thread really worked, and time that went by, which a busy machine makes much longer. */
+    private inline fun timed(work: () -> Unit): Pair<Long, Long> {
+        val worked = clock.currentThreadCpuTime
+        val start = System.nanoTime()
+        work()
+        return clock.currentThreadCpuTime - worked to System.nanoTime() - start
+    }
+
+    private fun report(name: String, times: List<Pair<Long, Long>>) {
+        val worked = times.map { it.first }.sorted()
+        val passed = times.map { it.second }.sorted()
+        fun List<Long>.show() = "median ${ms(this[size / 2])}, 95 % under ${ms(this[size * 95 / 100])}, worst ${ms(last())} ms"
+        println("[$name] worked: ${worked.show()}; by the clock: ${passed.show()}")
+        assertTrue(name, worked[worked.size / 2] < 20_000_000)
     }
 
     private fun ms(nanos: Long) = "%.2f".format(java.util.Locale.ROOT, nanos / 1e6)
