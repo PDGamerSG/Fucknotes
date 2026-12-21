@@ -1,6 +1,7 @@
 package com.example.fucknotes.data.repo
 
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -39,7 +40,8 @@ private fun normalizePenTray(stored: List<PenPreset>?): List<PenPreset> {
 }
 
 /** App-wide preferences: appearance, list behaviour and the note-lock passcode. */
-class SettingsRepository(private val context: Context) {
+class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.dataStore)
 
     private object Keys {
         val themeMode = stringPreferencesKey("theme_mode")
@@ -152,13 +154,13 @@ class SettingsRepository(private val context: Context) {
         val driveSignedIn: Boolean get() = driveEmail.isNotBlank()
     }
 
-    val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
+    val settings: Flow<Settings> = store.data.map { it.toSettings() }
 
     /**
      * The editor's open tabs, oldest first, kept apart from [Settings] so a tab change does not
      * re-emit every screen that only watches the theme.
      */
-    val openTabIds: Flow<List<Long>> = context.dataStore.data.map { prefs ->
+    val openTabIds: Flow<List<Long>> = store.data.map { prefs ->
         prefs[Keys.openTabs].orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }
     }
 
@@ -261,7 +263,7 @@ class SettingsRepository(private val context: Context) {
      * A random id for this install, minted once. Editable PDFs carry it next to the note id, so a
      * file coming back to the same install finds its own note instead of making a copy.
      */
-    suspend fun installId(): String = context.dataStore.edit {
+    suspend fun installId(): String = store.edit {
         if (it[Keys.installId].isNullOrBlank()) it[Keys.installId] = java.util.UUID.randomUUID().toString()
     }[Keys.installId]!!
 
@@ -269,7 +271,7 @@ class SettingsRepository(private val context: Context) {
     internal data class DebugDrive(val url: String, val token: String)
 
     internal suspend fun syncAccount(): SyncAccount {
-        val prefs = context.dataStore.data.first()
+        val prefs = store.data.first()
         val url = prefs[Keys.debugSyncUrl]
         val token = prefs[Keys.debugSyncToken]
         return SyncAccount(prefs[Keys.syncEmail].orEmpty(), prefs[Keys.syncOwner].orEmpty(),
@@ -303,7 +305,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun checkPasscode(code: String): Boolean {
-        val stored = context.dataStore.data.first()[Keys.passcodeHash] ?: return false
+        val stored = store.data.first()[Keys.passcodeHash] ?: return false
         return stored == hash(code)
     }
 
@@ -314,6 +316,6 @@ class SettingsRepository(private val context: Context) {
     }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        context.dataStore.edit(block)
+        store.edit(block)
     }
 }

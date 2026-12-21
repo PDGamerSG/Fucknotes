@@ -8,7 +8,10 @@ import android.provider.Settings
 import com.example.fucknotes.BuildConfig
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.drive.DriveAuth
+import com.example.fucknotes.drive.DriveAuthorization
+import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -23,17 +27,34 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.URI
 
+internal const val SYNC_SIGN_IN_AGAIN = "Sign in again to keep syncing"
+
+/** The service restarts these jobs after consent while keeping the account's engine alive. */
+internal class SyncSessionEngine(
+    val status: StateFlow<SyncStatus>,
+    val devices: StateFlow<List<DeviceInfo>>,
+    val run: suspend () -> Unit,
+    val syncOnce: suspend () -> Unit,
+    val removeDevice: suspend (String) -> Unit,
+) {
+    constructor(engine: SyncEngine) : this(engine.status, engine.devices, engine::run, engine::syncOnce, engine::removeDevice)
+}
+
 /** Owns one account's engine and keeps its polling tied to the app's foreground lifetime. */
 class SyncService internal constructor(
     private val context: Context,
     private val settings: SettingsRepository,
     private val local: RoomLocalStore,
     private val openNotes: OpenNotes,
+    private val auth: DriveAuthorization = DriveAuth(context, DriveAuth.SCOPE_APP_DATA),
+    private val remoteFor: (DriveRemote.Tokens, String) -> RemoteStore = ::DriveRemote,
+    private val engineFor: (LocalStore, RemoteStore, DeviceInfo) -> SyncSessionEngine = { store, remote, device ->
+        SyncSessionEngine(SyncEngine(store, remote, device))
+    },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val control = Mutex()
     private val operations = Mutex()
-    private val auth = DriveAuth(context, DriveAuth.SCOPE_APP_DATA)
     private var startedActivities = 0
     private var awaitingConsent = false
     private var session: Session? = null
@@ -42,10 +63,11 @@ class SyncService internal constructor(
     private val commands = mutableListOf<Job>()
     private var observers: Job? = null
 
-    private data class Session(val engine: SyncEngine, val remote: DriveRemote, val debug: Boolean)
+    private data class Session(val engine: SyncSessionEngine, val remote: RemoteStore, val debug: Boolean)
 
     private val _status = MutableStateFlow(SyncStatus(SyncStatus.Phase.IDLE))
     val status = _status.asStateFlow()
+    private val needsSignIn get() = _status.value.phase == SyncStatus.Phase.SIGN_IN
     private val _devices = MutableStateFlow<List<DeviceInfo>>(emptyList())
     val devices = _devices.asStateFlow()
     private val _email = MutableStateFlow<String?>(null)
@@ -62,7 +84,7 @@ class SyncService internal constructor(
                 if (startedActivities == 0) return@withLock
                 // MainActivity can provide a debug backend before its first foreground callback.
                 if (session == null) restoreSession()
-                else startRunner()
+                startRunner()
             }
         }
     }
@@ -74,7 +96,7 @@ class SyncService internal constructor(
                 if (startedActivities != 0) return@withLock
                 stopWork()
                 val current = session ?: return@withLock
-                if (awaitingConsent) return@withLock
+                if (awaitingConsent || needsSignIn) return@withLock
                 runner = scope.launch {
                     runWork { openNotes.flush() }
                     runCommand { current.engine.syncOnce() }
@@ -89,11 +111,11 @@ class SyncService internal constructor(
         if (id != _deviceId.value) runManually { it.removeDevice(id) }
     }
 
-    private fun runManually(action: suspend (SyncEngine) -> Unit) {
+    private fun runManually(action: suspend (SyncSessionEngine) -> Unit) {
         scope.launch {
             control.withLock {
                 val current = session ?: return@withLock
-                if (awaitingConsent) return@withLock
+                if (awaitingConsent || needsSignIn) return@withLock
                 commands.removeAll { it.isCompleted }
                 commands += scope.launch { runCommand { action(current.engine) } }
             }
@@ -107,15 +129,22 @@ class SyncService internal constructor(
     fun signIn(onConsent: (PendingIntent) -> Unit) {
         scope.launch {
             control.withLock {
-                if (awaitingConsent || session?.debug == true) return@withLock
+                if (awaitingConsent) return@withLock
+                if (session == null) restoreSession()
+                if (session?.debug == true) return@withLock
                 stopWork()
                 _message.value = null
                 runWork {
-                    when (val access = auth.request(_email.value.orEmpty())) {
+                    when (val access = requestGoogleAccess { auth.request(_email.value.orEmpty()) }) {
                         is DriveAuth.Access.Granted -> connectGoogle(access.token)
                         is DriveAuth.Access.NeedsConsent -> {
                             awaitingConsent = true
-                            onConsent(access.intent)
+                            try {
+                                onConsent(access.intent)
+                            } catch (error: Exception) {
+                                awaitingConsent = false
+                                throw error
+                            }
                         }
                     }
                 }
@@ -127,11 +156,13 @@ class SyncService internal constructor(
     fun finishSignIn(data: Intent?) {
         scope.launch {
             control.withLock {
+                // Activity results can arrive before the first onStart after process recreation.
+                if (session == null) restoreSession()
                 if (session?.debug == true) return@withLock
                 stopWork()
                 awaitingConsent = false
                 runWork {
-                    val token = auth.fromConsent(data) ?: return@runWork
+                    val token = requestGoogleAccess { auth.fromConsent(data) } ?: return@runWork
                     connectGoogle(token)
                 }
                 startRunner()
@@ -175,6 +206,7 @@ class SyncService internal constructor(
                     awaitingConsent = false
                     settings.setDebugDrive(if (clear) null else SettingsRepository.DebugDrive(url, token))
                     restoreSession()
+                    startRunner()
                 }
             }
         }
@@ -188,7 +220,7 @@ class SyncService internal constructor(
             val debug = saved.debug
             val email = saved.email
             if (BuildConfig.DEBUG && debug != null) {
-                val remote = DriveRemote(DriveRemote.Tokens { debug.token }, debug.url)
+                val remote = remoteFor(DriveRemote.Tokens { debug.token }, debug.url)
                 val account = withContext(Dispatchers.IO) { remote.account() }
                 require(account.email.isNotBlank()) { "Fake Drive did not return an account email" }
                 prepareOwner("debug:${debug.url}:${account.email}")
@@ -201,21 +233,50 @@ class SyncService internal constructor(
     }
 
     private suspend fun connectGoogle(token: String) {
-        val account = withContext(Dispatchers.IO) { DriveRemote(DriveRemote.Tokens { token }).account() }
-        check(account.email.isNotBlank()) { "Google Drive did not return an account email" }
-        detach()
+        // Work is stopped while the candidate grant is checked. It must never reach the old engine
+        // until Drive confirms it belongs to the email that owns that engine's bookkeeping.
+        val account = try {
+            requestGoogleAccess {
+                withContext(Dispatchers.IO) { remoteFor(DriveRemote.Tokens { token }, GOOGLE_DRIVE).account() }
+            }.also { check(it.email.isNotBlank()) { "Google Drive did not return an account email" } }
+        } catch (error: Exception) {
+            auth.forget()
+            throw error
+        }
+        val connected = _email.value ?: settings.syncAccount().email.takeIf { it.isNotBlank() }
+        if (connected != null) {
+            if (connected.equals(account.email, ignoreCase = true)) {
+                if (session == null) attach(googleRemote(connected), connected)
+                _status.value = _status.value.copy(phase = SyncStatus.Phase.IDLE, message = "", done = 0, total = 0)
+            } else {
+                auth.forget()
+                pauseForSignIn()
+                _message.value = "Sync is connected to $connected. You selected ${account.email}. Use $connected to sign in again."
+            }
+            return
+        }
+
         prepareOwner("google:${account.email.lowercase()}")
         settings.setSyncEmail(account.email)
         attach(googleRemote(account.email), account.email)
     }
 
-    private fun googleRemote(email: String) = DriveRemote(DriveRemote.Tokens { force ->
+    private fun googleRemote(email: String) = remoteFor(DriveRemote.Tokens { force ->
+        if (needsSignIn) throw RemoteStore.SignInRequired(SYNC_SIGN_IN_AGAIN)
         try {
-            auth.token(force, email)
-        } catch (error: DriveAuth.ConsentRequiredException) {
-            throw RemoteStore.SignInRequired("Sign in to Google to continue syncing", error)
+            requestGoogleAccess { auth.token(force, email) }
+        } catch (error: RemoteStore.SignInRequired) {
+            withContext(Dispatchers.Main.immediate) { pauseForSignIn() }
+            throw error
         }
-    })
+    }, GOOGLE_DRIVE)
+
+    private fun pauseForSignIn() {
+        if (needsSignIn || _email.value == null) return
+        auth.forget()
+        _message.value = null
+        _status.value = _status.value.copy(phase = SyncStatus.Phase.SIGN_IN, message = SYNC_SIGN_IN_AGAIN)
+    }
 
     private suspend fun prepareOwner(owner: String) {
         if (settings.syncAccount().baseOwner == owner) return
@@ -223,24 +284,28 @@ class SyncService internal constructor(
         settings.setSyncOwner(owner)
     }
 
-    private suspend fun attach(remote: DriveRemote, email: String, debug: Boolean = false) {
+    private suspend fun attach(remote: RemoteStore, email: String, debug: Boolean = false) {
         val id = settings.installId()
         val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
             ?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-        val engine = SyncEngine(local, remote, DeviceInfo(id, name, "android", BuildConfig.VERSION_NAME))
+        val engine = engineFor(local, remote, DeviceInfo(id, name, "android", BuildConfig.VERSION_NAME))
         session = Session(engine, remote, debug)
         _deviceId.value = id
         _email.value = email
         observers = scope.launch {
-            launch { engine.status.collect { _status.value = it } }
+            launch {
+                engine.status.collect {
+                    if (it.phase == SyncStatus.Phase.SIGN_IN) pauseForSignIn()
+                    else if (!needsSignIn) _status.value = it
+                }
+            }
             launch { engine.devices.collect { _devices.value = it } }
         }
-        startRunner()
     }
 
     private suspend fun startRunner() {
         val current = session ?: return
-        if (startedActivities == 0 || awaitingConsent || (polling && runner?.isActive == true)) return
+        if (startedActivities == 0 || awaitingConsent || needsSignIn || (polling && runner?.isActive == true)) return
         runner?.cancelAndJoin()
         polling = true
         runner = scope.launch { runWork { withContext(Dispatchers.IO) { current.engine.run() } } }
@@ -272,15 +337,39 @@ class SyncService internal constructor(
             block()
         } catch (error: CancellationException) {
             throw error
+        } catch (error: RemoteStore.SignInRequired) {
+            pauseForSignIn()
         } catch (error: Exception) {
             _message.value = when (error) {
                 is ApiException -> when (error.statusCode) {
                     10 -> "Google sign-in needs an OAuth client for this app and signing key."
-                    16, 12501 -> "Google sign-in cancelled"
+                    CommonStatusCodes.CANCELED, 12501 -> if (needsSignIn) null else "Google sign-in cancelled"
                     else -> error.localizedMessage ?: "Google sign-in failed"
                 }
                 else -> error.localizedMessage ?: "Sync could not finish"
             }
         }
     }
+
+    private companion object {
+        const val GOOGLE_DRIVE = "https://www.googleapis.com"
+    }
+}
+
+/** Testing-mode grants expire normally. Surface the actionable state to the sync engine. */
+private suspend fun <T> requestGoogleAccess(block: suspend () -> T): T = try {
+    block()
+} catch (error: Exception) {
+    if (error is CancellationException) throw error
+    val needsConsent = generateSequence<Throwable>(error) { it.cause }.any { cause ->
+        when (cause) {
+            is DriveAuth.ConsentRequiredException, is UserRecoverableAuthException -> true
+            is ApiException -> cause.statusCode == CommonStatusCodes.SIGN_IN_REQUIRED ||
+                cause.statusCode == CommonStatusCodes.RESOLUTION_REQUIRED ||
+                cause.message?.contains("invalid_grant", ignoreCase = true) == true
+            else -> cause.message?.contains("invalid_grant", ignoreCase = true) == true
+        }
+    }
+    if (!needsConsent) throw error
+    throw RemoteStore.SignInRequired(SYNC_SIGN_IN_AGAIN, error)
 }

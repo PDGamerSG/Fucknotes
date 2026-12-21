@@ -47,7 +47,7 @@ import java.util.UUID
  * when it changed since its last upload. "Restore from Drive" is the way back: it brings in
  * every note in the folder that is not already on this shelf.
  */
-class DriveSync(
+class DriveSync internal constructor(
     private val context: Context,
     private val db: AppDatabase,
     private val repo: NotesRepository,

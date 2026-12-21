@@ -1,5 +1,6 @@
 package com.example.fucknotes.ui.home
 
+import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.fucknotes.sync.DeviceInfo
+import com.example.fucknotes.sync.SYNC_SIGN_IN_AGAIN
 import com.example.fucknotes.sync.SyncService
 import com.example.fucknotes.sync.SyncStatus
 import kotlinx.coroutines.delay
@@ -81,8 +83,8 @@ fun DriveAction(service: SyncService) {
 /** One consent launcher per screen, so a result still lands if the sync sheet was dismissed. */
 @Composable
 internal fun rememberSyncSignIn(service: SyncService): () -> Unit {
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        service.finishSignIn(it.data)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        service.finishSignIn(result.data.takeIf { result.resultCode == Activity.RESULT_OK })
     }
     return remember(service, launcher) {
         { service.signIn { launcher.launch(IntentSenderRequest.Builder(it).build()) } }
@@ -113,11 +115,13 @@ internal fun SyncControls(service: SyncService, signIn: () -> Unit, onDevices: (
                 )
             }
             if (status.phase == SyncStatus.Phase.SIGN_IN) {
-                TextButton(onClick = signIn) { Text("Continue with Google") }
+                Button(onClick = signIn) { Text("Sign in again") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = service::syncNow, enabled = status.phase != SyncStatus.Phase.SYNCING) {
-                    Text("Sync now")
+                if (status.phase != SyncStatus.Phase.SIGN_IN) {
+                    TextButton(onClick = service::syncNow, enabled = status.phase != SyncStatus.Phase.SYNCING) {
+                        Text("Sync now")
+                    }
                 }
                 TextButton(onClick = onDevices) { Text("Devices") }
                 TextButton(onClick = service::signOut) { Text("Sign out") }
@@ -179,7 +183,7 @@ private fun SyncStatus.label() = when (phase) {
     SyncStatus.Phase.IDLE -> if (lastSyncAt > 0) "Up to date" else "Waiting to sync"
     SyncStatus.Phase.SYNCING -> if (total > 0) "Syncing $done of $total" else "Syncing"
     SyncStatus.Phase.OFFLINE -> "Offline. Changes will sync later"
-    SyncStatus.Phase.SIGN_IN -> "Sign in to resume sync"
+    SyncStatus.Phase.SIGN_IN -> SYNC_SIGN_IN_AGAIN
     SyncStatus.Phase.ERROR -> message.ifBlank { "Sync needs attention" }
 }
 
