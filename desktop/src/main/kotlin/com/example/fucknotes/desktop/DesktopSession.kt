@@ -169,7 +169,7 @@ internal class DesktopSessions(
         }
         val name = System.getenv("COMPUTERNAME") ?: System.getenv("HOSTNAME")
             ?: runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrDefault("Desktop")
-        val device = DeviceInfo(id, name, platform, appVersion = "1.2.1")
+        val device = DeviceInfo(id, name, platform, appVersion = "1.3.0")
         val cache = root.resolve("libraries").resolve(key)
         val store = FileLocalStore(cache)
         return DesktopSession(account, device, store, SyncEngine(store, remote, device, canWrite = false), cache, saved, tokens)

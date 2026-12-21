@@ -68,7 +68,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Fucknotes"
-            packageVersion = "1.2.1"
+            packageVersion = "1.3.0"
             description = "Read the notes synced from your phone or tablet"
             modules("java.net.http", "jdk.httpserver", "jdk.security.auth", "jdk.crypto.ec", "jdk.unsupported")
             macOS {
