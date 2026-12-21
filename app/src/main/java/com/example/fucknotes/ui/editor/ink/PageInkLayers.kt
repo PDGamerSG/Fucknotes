@@ -206,7 +206,7 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
         val sharp = sharps[page]
         val exact = sharp != null && sharp.scale == camera.scale
         // Magnified past what a picture can hold, few strokes are in view and vectors are crisper.
-        if (!moving && !exact && !loading && camera.scale > sharpScale(camera.scale)) return false
+        if (!moving && !exact && !loading && camera.scale > sharpScale(camera.scale) && outlined(strokes, page, top)) return false
         val layer = sharp ?: previews[page] ?: return waitFor(canvas, page, top, renderer, transform)
         canvas.save()
         if (exact) canvas.translate(
@@ -235,6 +235,14 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
         return true
     }
 
+    /** Whether a worker has been over this page already, so drawing it live is quick. */
+    private fun outlined(strokes: List<InkStroke>, page: Int, top: Float): Boolean {
+        if (page in failed) return true
+        var all = true
+        index.forEachVisible(strokes, WorldRect(0f, top, spec.widthDp, top + spec.heightDp)) { ink, _, _ -> all = all && ink.built }
+        return all
+    }
+
     private fun InkStroke.shown() = if (dark) forDarkReader() else stroke
 
     /**
@@ -246,10 +254,11 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
         if (loading || page in live || page in failed) { live += page; return false }
         val ink = ArrayList<InkStroke>()
         index.forEachVisible(snapshot, WorldRect(0f, top, spec.widthDp, top + spec.heightDp)) { stroke, _, _ -> ink.add(stroke) }
-        if (ink.size <= LIVE_STROKES) { live += page; return false }
+        val built = ink.filter { it.built }
+        if (ink.size <= LIVE_STROKES && built.size == ink.size) { live += page; return false }
         inkLayerMisses++
         waiting = true
-        for (stroke in ink.takeLast(MAX_TAIL)) renderer.draw(canvas, stroke.shown(), transform)
+        for (stroke in built.takeLast(MAX_TAIL)) renderer.draw(canvas, stroke.shown(), transform)
         return true
     }
 
@@ -343,9 +352,13 @@ internal class PageInkLayers(private val spec: PageSpec, private val roomy: Bool
         val name = job.store?.nameOf(job.page, job.ink, dark)
         if (name != null) {
             if (!job.sharp) job.store.read(name)?.let { return Made(null, it) }
-            else job.store.read(job.store.sharpName(name, job.scale))?.let { return Made(it, job.store.read(name)) }
+            else job.store.read(job.store.sharpName(name, job.scale))?.let {
+                job.ink.forEach { it.stroke }
+                return Made(it, job.store.read(name))
+            }
         }
-        val target = rasterisePage(job.ink, job.page, spec, job.scale, dark, alive) ?: return null
+        // The pages being read are also the ones about to be written on, erased and zoomed into.
+        val target = rasterisePage(job.ink, job.page, spec, job.scale, dark, keep = job.sharp, alive) ?: return null
         val small = if (!job.sharp) target else Bitmap.createScaledBitmap(
             target, floor(spec.widthDp * previewScale).toInt().coerceAtLeast(1),
             floor(spec.heightDp * previewScale).toInt().coerceAtLeast(1), true,
@@ -402,7 +415,8 @@ private const val PREVIEW_EDGE = 704f
 private val openLayers: MutableSet<PageInkLayers> = Collections.newSetFromMap(WeakHashMap())
 
 internal fun rasterisePage(
-    strokes: List<InkStroke>, page: Int, spec: PageSpec, scale: Float, dark: Boolean, alive: () -> Boolean,
+    strokes: List<InkStroke>, page: Int, spec: PageSpec, scale: Float, dark: Boolean, keep: Boolean = false,
+    alive: () -> Boolean,
 ): Bitmap? {
     val target = Bitmap.createBitmap(
         floor(spec.widthDp * scale).toInt().coerceAtLeast(1), floor(spec.heightDp * scale).toInt().coerceAtLeast(1),
@@ -418,7 +432,7 @@ internal fun rasterisePage(
     val renderer = CanvasStrokeRenderer.create()
     for (ink in strokes) {
         if (!alive()) { target.recycle(); return null }
-        renderer.draw(canvas, if (dark) ink.forDarkReader() else ink.stroke, transform)
+        renderer.draw(canvas, if (!keep) ink.once(dark) else if (dark) ink.forDarkReader() else ink.stroke, transform)
     }
     return target
 }

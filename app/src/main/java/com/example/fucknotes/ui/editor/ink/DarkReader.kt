@@ -133,7 +133,15 @@ private val nightStrokes: MutableMap<Stroke, Stroke> = Collections.synchronizedM
 
 internal fun InkStroke.forDarkReader(): Stroke = nightStrokes.getOrPut(stroke) {
     // Only the colour differs, so the copy shares the outline that was already built.
-    stroke.copy(stroke.brush.copyWithColorIntArgb(darkReaderArgb(stroke.brush.colorIntArgb, tool)))
+    stroke.copy(nightBrush())
+}
+
+private fun InkStroke.nightBrush() = brush.copyWithColorIntArgb(darkReaderArgb(brush.colorIntArgb, tool))
+
+/** For a picture of a page nobody is reading: an outline that was not needed before is not kept. */
+internal fun InkStroke.once(dark: Boolean): Stroke = when {
+    built -> if (dark) forDarkReader() else stroke
+    else -> outline(if (dark) nightBrush() else brush)
 }
 
 // ---- night colours that were stored by mistake ------------------------------

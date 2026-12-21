@@ -188,7 +188,6 @@ private fun EditorContent(
 
     // Handed to the ink surface as a stable lambda so committing a stroke does not recompose it.
     val inkStrokes = remember(viewModel) { { viewModel.strokes } }
-    val shownInk = remember(viewModel) { { viewModel.shownStrokes } }
     val inkLoad = remember(viewModel) { { viewModel.inkLoad } }
     val typedLasso = remember(viewModel, viewModel.contentVersion) { com.example.fucknotes.ui.editor.ink.LassoState() }
 
@@ -482,7 +481,6 @@ private fun EditorContent(
                 InkEditor(
                     state = state,
                     strokes = inkStrokes,
-                    shownStrokes = shownInk,
                     load = inkLoad,
                     camera = camera,
                     canUndo = viewModel.canUndoInk,
@@ -579,7 +577,6 @@ private fun EditorContent(
                     // of its own so the words underneath stay visible.
                     InkSurface(
                         strokes = inkStrokes,
-                        shownStrokes = shownInk,
                         load = inkLoad,
                         camera = camera,
                         tool = state.effectiveTool,
