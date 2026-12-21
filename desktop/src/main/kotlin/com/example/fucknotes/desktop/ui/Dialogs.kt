@@ -306,7 +306,7 @@ private fun SecretInput(state: TextFieldState, label: String, focus: FocusReques
     val c = LocalColors.current
     BasicSecureTextField(
         state, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }, textStyle = Type.body.copy(color = c.text), cursorBrush = SolidColor(c.accent),
-        onKeyboardAction = KeyboardActionHandler { onEnter() },
+        keyboardOptions = EnterActs, onKeyboardAction = KeyboardActionHandler { onEnter() },
         decorator = { field ->
             Box(Modifier.fillMaxWidth().height(34.dp).background(if (c.dark) c.rail else c.chrome, ControlShape).border(1.dp, c.line, ControlShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 if (state.text.isEmpty()) Text(label, style = Type.body, color = c.faint)

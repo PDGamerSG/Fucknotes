@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -170,6 +172,9 @@ internal fun Hint(label: String, shortcut: String = "", modifier: Modifier = Mod
     )
 }
 
+/** Without a named action, a field swallows the Enter key and tells nobody. */
+internal val EnterActs = KeyboardOptions(imeAction = ImeAction.Done)
+
 @Composable
 internal fun TextInput(
     state: TextFieldState, placeholder: String, modifier: Modifier = Modifier, glyph: Glyph? = null, style: TextStyle = Type.body,
@@ -183,7 +188,7 @@ internal fun TextInput(
     BasicTextField(
         state, modifier.semantics { contentDescription = placeholder }, enabled = enabled, inputTransformation = inputTransformation,
         textStyle = style.copy(color = c.text), lineLimits = TextFieldLineLimits.SingleLine, interactionSource = source,
-        cursorBrush = SolidColor(c.accent), onKeyboardAction = onEnter?.let { enter -> KeyboardActionHandler { enter() } },
+        cursorBrush = SolidColor(c.accent), keyboardOptions = EnterActs, onKeyboardAction = onEnter?.let { enter -> KeyboardActionHandler { enter() } },
         decorator = { field ->
             Row(
                 Modifier.fillMaxWidth().height(height).background(if (c.dark) c.rail else c.chrome, ControlShape)
