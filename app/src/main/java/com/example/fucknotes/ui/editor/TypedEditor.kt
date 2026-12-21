@@ -25,13 +25,11 @@ import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,6 +41,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,7 +49,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import coil.compose.rememberAsyncImagePainter
 import com.example.fucknotes.data.db.AttachmentEntity
@@ -167,50 +165,6 @@ internal fun transparentTextFieldColors(darkReader: Boolean = false) = TextField
     unfocusedIndicatorColor = Color.Transparent,
     disabledIndicatorColor = Color.Transparent,
 )
-
-@Composable
-private fun ChecklistBody(state: EditorUiState, viewModel: EditorViewModel, contentScroll: ScrollState) {
-    Column(
-        Modifier
-            .verticalScroll(contentScroll)
-            .padding(horizontal = 8.dp)
-    ) {
-        state.checklist.forEach { item ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = item.checked,
-                    onCheckedChange = { viewModel.toggleChecklistItem(item.id) },
-                )
-                TextField(
-                    value = item.text,
-                    onValueChange = { viewModel.updateChecklistItem(item.id, it) },
-                    placeholder = { Text("List item") },
-                    colors = transparentTextFieldColors(state.darkReader),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        textDecoration = if (item.checked) TextDecoration.LineThrough else null,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { viewModel.removeChecklistItem(item.id) }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Remove item")
-                }
-            }
-        }
-        TextButton(onClick = { viewModel.addChecklistItem() }, modifier = Modifier.padding(start = 8.dp)) {
-            Icon(Icons.Outlined.Add, contentDescription = null)
-            Spacer(Modifier.width(6.dp))
-            Text("Add item")
-        }
-        if (state.checklist.any { it.checked }) {
-            Row {
-                TextButton(onClick = viewModel::uncheckAll) { Text("Uncheck all") }
-                TextButton(onClick = viewModel::deleteCheckedItems) { Text("Delete ticked items") }
-            }
-        }
-        Spacer(Modifier.height(80.dp))
-    }
-}
 
 @Composable
 internal fun AttachmentStrip(
@@ -351,7 +305,7 @@ fun EditorBottomBar(
             }
             Spacer(Modifier.weight(1f))
             Text(
-                "${state.wordCount} words",
+                "${remember(state.body) { countWords(state.body) }} words",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(end = 14.dp),
