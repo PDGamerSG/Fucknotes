@@ -17,6 +17,9 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -28,9 +31,16 @@ import java.util.Properties
 
 internal data class GoogleClient(val id: String, val secret: String) {
     companion object {
-        fun load(): GoogleClient? {
-            val props = Properties()
-            GoogleClient::class.java.getResourceAsStream("/google-desktop.properties")?.use { props.load(it) }
+        /** The client built into the app, or else the one its owner put into the data folder. */
+        fun load(root: Path): GoogleClient? {
+            GoogleClient::class.java.getResourceAsStream("/google-desktop.properties")?.use(::read)?.let { return it }
+            // Notepad likes to add an ending of its own.
+            return listOf("google-desktop.properties", "google-desktop.properties.txt").map(root::resolve).filter(Files::isRegularFile)
+                .firstNotNullOfOrNull { file -> runCatching { Files.newInputStream(file).use(::read) }.getOrNull() }
+        }
+
+        internal fun read(source: InputStream): GoogleClient? {
+            val props = Properties().apply { load(source.reader().readText().removePrefix("\uFEFF").reader()) }
             val id = props.getProperty("clientId").orEmpty().trim()
             val secret = props.getProperty("clientSecret").orEmpty().trim()
             return if (id.isBlank() || secret.isBlank()) null else GoogleClient(id, secret)

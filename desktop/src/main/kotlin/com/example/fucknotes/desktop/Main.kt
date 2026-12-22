@@ -52,7 +52,7 @@ fun main(args: Array<String>) {
         System.setProperty("apple.awt.application.name", "Fucknotes")
         System.setProperty("apple.awt.application.appearance", "system")
     }
-    val app = AppState(DesktopSessions(root, GoogleClient.load()), SettingsStore(root.resolve("settings.json")))
+    val app = AppState(DesktopSessions(root, GoogleClient.load(root)), SettingsStore(root.resolve("settings.json")))
     app.open(files)
     listenToSystem(app)
 

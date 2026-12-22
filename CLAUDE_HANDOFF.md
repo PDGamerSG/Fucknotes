@@ -22,8 +22,10 @@ Design: `docs/superpowers/specs/2026-12-22-documents-and-desktop-editing-design.
   the Google client. The result is in `desktop/build/compose/binaries/main-release/`.
 - Windows installer: `.github/workflows/desktop.yml` builds `Fucknotes-<version>.exe` on every push to
   `feat/device-sync`, installs it there, starts it and keeps a picture (`windows-window`). It can sign
-  in to Google only when the repository secrets `FUCKNOTES_GOOGLE_CLIENT_ID` and
-  `FUCKNOTES_GOOGLE_CLIENT_SECRET` are set. The installer is not signed, so Windows warns about it.
+  in to Google when the repository secrets `FUCKNOTES_GOOGLE_CLIENT_ID` and
+  `FUCKNOTES_GOOGLE_CLIENT_SECRET` are set, or when its data folder (`%APPDATA%\Fucknotes`) holds
+  `google-desktop.properties` with `clientId=` and `clientSecret=`. The installer is not signed, so
+  Windows warns about it.
 - A drawing went from the Mac to the tablet through the real Google Drive with 1.4.0.
 - Not tried yet: a document through the real Drive, printing, and speed on the real tablet. The
   start-up profile was recorded before documents were merged (`tools-bench/record_profile.py`).

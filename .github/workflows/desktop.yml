@@ -67,6 +67,9 @@ jobs:
           $links.FullName
           if ($links.Count -lt 2) { throw "The Start menu or the desktop has no shortcut" }
           $env:FUCKNOTES_DATA_DIR = "$env:RUNNER_TEMP\fucknotes-look"
+          # Made-up values: the picture must show that the app takes a client from its data folder.
+          New-Item -ItemType Directory $env:FUCKNOTES_DATA_DIR | Out-Null
+          "clientId=look`nclientSecret=look" | Set-Content "$env:FUCKNOTES_DATA_DIR\google-desktop.properties.txt"
           $run = Start-Process $app -PassThru
           Start-Sleep 25
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
