@@ -347,7 +347,7 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
      */
     private fun sendKey(code: Int, shift: Boolean) {
         if (sending) return
-        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: window?.mostRecentFocusOwner ?: return
         val held = (if (platform == "macos") InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK) or if (shift) InputEvent.SHIFT_DOWN_MASK else 0
         sending = true
         try {
