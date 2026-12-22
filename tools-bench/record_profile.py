@@ -2,7 +2,7 @@
 """Records which code the app runs, so the installer can compile it and the build can put it together.
 
     ./gradlew :app:assembleBench -PreadableNames
-    tools-bench/profile.py --serial SERIAL --apk app/build/outputs/apk/bench/app-bench.apk [--seed]
+    tools-bench/record_profile.py --serial SERIAL --apk app/build/outputs/apk/bench/app-bench.apk [--seed]
 
 Starts the shelf a few times and writes down what that took, then goes through opening, reading,
 writing, erasing, typing and searching. The first list becomes the startup profile, which decides
@@ -29,12 +29,15 @@ def recorded(d):
 
 
 def merged(*lists):
-    """One rule for each method: how it was used in any of the lists."""
+    """One rule for each method: how it was used in any of the lists.
+
+    The installer compiles only what is marked hot, and three starts are too few to make everything
+    a start needs hot, so all of it is marked. What ran once, after the start, is left out."""
     flags = {}
     for rule in set().union(*lists):
         mark, name = re.match(r"([HSP]*)(L.*)", rule).groups()
-        flags[name] = flags.get(name, set()) | set(mark)
-    return sorted("".join(f for f in "HSP" if f in mark) + name for name, mark in flags.items())
+        flags[name] = flags.get(name, set()) | set(mark) | ({"H"} if "S" in mark else set())
+    return sorted("".join(f for f in "HSP" if f in mark) + name for name, mark in flags.items() if mark != {"P"})
 
 
 def main():

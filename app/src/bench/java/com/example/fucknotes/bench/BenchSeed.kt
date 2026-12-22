@@ -19,6 +19,13 @@ import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.db.writeTransaction
 import com.example.fucknotes.data.ink.PageSpec
+import com.example.fucknotes.document.CharFormat
+import com.example.fucknotes.document.DocumentCodec
+import com.example.fucknotes.document.Paragraph
+import com.example.fucknotes.document.ParagraphFormat
+import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.Span
+import com.example.fucknotes.document.plainText
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.ChecklistItem
 import com.example.fucknotes.data.model.NoteType
@@ -68,6 +75,8 @@ class BenchSeed(private val context: Context) {
         add(NoteEntity(title = "Bench text", type = NoteType.TEXT, body = prose(100_000)))
         add(NoteEntity(title = "Bench list", type = NoteType.CHECKLIST, checklistJson = checklist(1_000)))
         add(NoteEntity(title = "Bench short text", type = NoteType.TEXT, body = prose(600)))
+        val document = document(2_000)
+        add(NoteEntity(title = "Bench document", type = NoteType.DOCUMENT, body = document.plainText(), documentJson = DocumentCodec.encode(document)))
     }
 
     private suspend fun crowd(count: Int) {
@@ -112,6 +121,14 @@ class BenchSeed(private val context: Context) {
 
     private fun checklist(n: Int) = Json { encodeDefaults = true }
         .encodeToString(List(n) { ChecklistItem("item$it", words(random.nextInt(2, 7)), random.nextInt(3) == 0) })
+
+    /** Headings, bold words and a list between plain paragraphs, some eighty printed pages. */
+    private fun document(paragraphs: Int) = RichDocument(blocks = List(paragraphs) { i ->
+        if (i % 20 == 0) Paragraph("p$i", words(4), format = ParagraphFormat(style = "Heading 1"))
+        else words(random.nextInt(8, 60)).let { text ->
+            Paragraph("p$i", text, spans = if (i % 3 == 0) listOf(Span(0, 6, CharFormat(bold = true))) else emptyList())
+        }
+    })
 
     private fun notebook(title: String, drawing: String, pages: Int) = NoteEntity(
         title = title, type = NoteType.NOTEBOOK, pageCount = pages, pagesExplicitlyCreated = true,
