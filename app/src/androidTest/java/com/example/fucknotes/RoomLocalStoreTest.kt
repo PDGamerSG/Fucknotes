@@ -178,7 +178,7 @@ class RoomLocalStoreTest {
         repo.rename(id, "Written on")
         val copy = checkNotNull(repo.duplicate(id))
         assertEquals(media, (store.load(Kind.NOTE, "pdf")!!.doc as NoteDoc).media)
-        assertEquals(2, repo.awaitedMedia(copy))
+        assertEquals(2, repo.awaitedPictures(copy))
 
         // A newer version from another device drops the first page: that one is not wanted here any more.
         repo.deleteForever(listOf(copy))

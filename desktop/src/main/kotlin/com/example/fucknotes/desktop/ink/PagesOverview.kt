@@ -217,7 +217,7 @@ private fun PageThumb(desk: InkDesk, index: Int, night: Boolean, modifier: Modif
         clipRect {
             withTransform({ scale(scale, scale, Offset.Zero); translate(0f, -page.top) }) {
                 paintPaper(state, page, scale, night)
-                paintPictures(state, page, scale, night, { ref: MediaRef -> desk.bitmap(ref) })
+                paintPictures(state, page, scale, night, { ref: MediaRef -> desk.bitmap(ref) }, desk.awaited)
             }
             drawing?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium) }

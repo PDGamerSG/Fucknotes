@@ -149,6 +149,8 @@ internal fun AccountPage(sync: SyncState, devices: List<DeviceInfo>, device: Dev
     }
     Divider()
     Setting("Sync", listOfNotNull(line.detail, "${sync.pending} waiting".takeIf { sync.pending > 0 }).distinct().joinToString(". ")) { PushButton("Sync now", glyph = Glyph.SYNC) { shell.syncNow() } }
+    if (sync.offline.isNotEmpty()) Setting("Offline", sync.offline) {}
+    if (sync.status.mediaProblem.isNotEmpty() && sync.status.mediaProblem != line.detail) Text(sync.status.mediaProblem, style = Type.small, color = c.danger)
     if (sync.status.heldBack > 0) Text("${sync.status.heldBack} locked ${if (sync.status.heldBack == 1) "note stays" else "notes stay"} on this computer. Locked notes are not sent to the account until you unlock them.", style = Type.small, color = c.muted)
     Divider()
     Text("Devices", style = Type.medium, color = c.text)

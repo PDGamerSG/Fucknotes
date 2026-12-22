@@ -30,6 +30,16 @@ fun offlineLine(notes: Int, waiting: Collection<Arrival>, bytes: Long?, levelWit
     return "$ready of $notes notes are complete on this $place. The others are downloading: $here of $total pages and files are here"
 }
 
+/**
+ * Said instead of writing a file to keep when [missing] pictures or recordings have yet to come: a
+ * copy may not quietly lack a page. Null when everything is here.
+ */
+fun stillDownloading(missing: Int, place: String): String? = when (missing) {
+    0 -> null
+    1 -> "One page or picture is still downloading. Try again when everything is on this $place."
+    else -> "$missing pages or pictures are still downloading. Try again when everything is on this $place."
+}
+
 /** "830 KB", "12 MB", "1.2 GB", in the units shops and system settings count in. */
 fun sizeLabel(bytes: Long): String = when {
     bytes < 1_000_000 -> "${(bytes + 999) / 1_000} KB"

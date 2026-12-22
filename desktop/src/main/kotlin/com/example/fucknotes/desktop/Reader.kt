@@ -79,6 +79,11 @@ internal class ReaderAssets(
         }
     }
     val generation = store?.blobGeneration
+    private val arriving = store?.arriving
+
+    /** The files that have yet to come from the account, which is not the same as still being read. */
+    @Composable
+    fun awaited(): Set<String> = arriving?.collectAsState()?.value?.files.orEmpty()
 
     @Composable
     fun inkPage(note: NoteDoc): InkPage? {
@@ -179,6 +184,7 @@ internal fun InkReader(page: InkPage, night: Boolean, assets: ReaderAssets, zoom
             }
         }
         val images = assets.images(visibleImages)
+        val awaited = assets.awaited()
         Canvas(Modifier.fillMaxSize()
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -217,7 +223,7 @@ internal fun InkReader(page: InkPage, night: Boolean, assets: ReaderAssets, zoom
                     scale(factor, factor, Offset.Zero)
                     translate(-view.left, -view.top)
                 }) {
-                    with(page) { paint(view, factor, night, images) }
+                    with(page) { paint(view, factor, night, images, awaited) }
                 }
             }
         }

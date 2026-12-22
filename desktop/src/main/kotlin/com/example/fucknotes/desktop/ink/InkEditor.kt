@@ -218,6 +218,7 @@ private fun Pictures(desk: InkDesk, assets: ReaderAssets) {
         }
     }
     desk.stored = assets.images(wanted)
+    desk.awaited = assets.awaited()
 }
 
 @Composable

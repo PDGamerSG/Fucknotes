@@ -168,12 +168,8 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
      * What to tell the user when something of these notes has yet to come from the account, or null.
      * A saved file is a copy to keep or to hand on, so it may not quietly lack a page.
      */
-    suspend fun stillDownloading(noteIds: List<Long>): String? {
-        val awaited = noteIds.sumOf { repo.awaitedMedia(it) }
-        if (awaited == 0) return null
-        val what = if (awaited == 1) "One page or picture is" else "$awaited pages or pictures are"
-        return "$what still downloading. Try again when everything is on this device."
-    }
+    suspend fun stillDownloading(noteIds: List<Long>): String? =
+        com.example.fucknotes.sync.stillDownloading(noteIds.sumOf { repo.awaitedPictures(it) }, "device")
 
     /** Writes the note as a PDF to a place the user chose. Nothing half written stays there. */
     suspend fun savePdf(note: NoteEntity, target: Uri, darkStyle: Boolean, editable: Boolean, onProgress: (String) -> Unit) =

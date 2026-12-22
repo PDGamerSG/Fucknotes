@@ -40,6 +40,7 @@ import com.example.fucknotes.desktop.library.Library
 import com.example.fucknotes.desktop.library.Place
 import com.example.fucknotes.desktop.library.folderDepth
 import com.example.fucknotes.desktop.library.folderRows
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.sync.RemoteStore
 import com.example.fucknotes.sync.SyncStatus
 
@@ -49,6 +50,10 @@ internal data class SyncState(
     val status: SyncStatus = SyncStatus(),
     /** Changes not in the account yet. */
     val pending: Int = 0,
+    /** Notes that wait for pictures or recordings. */
+    val arriving: Collection<Arrival> = emptyList(),
+    /** What can be read without internet, in a sentence. */
+    val offline: String = "",
 )
 
 @Composable
@@ -226,7 +231,10 @@ internal fun syncLine(sync: SyncState): SyncLine {
         SyncStatus.Phase.SIGN_IN -> SyncLine("Sign in again", "Sync has stopped until you do", Glyph.ALERT, Tone.BAD, reconnect = true)
         SyncStatus.Phase.ERROR -> SyncLine(name, status.message.ifBlank { "Sync did not work. It will try again" }, Glyph.ALERT, Tone.BAD)
         SyncStatus.Phase.IDLE -> when {
+            status.mediaProblem.isNotEmpty() -> SyncLine(name, status.mediaProblem, Glyph.ALERT, Tone.BAD)
             sync.pending > 0 -> SyncLine(name, "$waiting to sync", Glyph.CLOUD, Tone.QUIET)
+            status.lastSyncAt > 0 && sync.arriving.isNotEmpty() ->
+                SyncLine(name, "Downloading ${sync.arriving.sumOf { it.here }} of ${sync.arriving.sumOf { it.total }}", Glyph.SYNC, Tone.BUSY)
             status.lastSyncAt > 0 -> SyncLine(name, "Synced ${since(status.lastSyncAt)}", Glyph.CLOUD_CHECK, Tone.QUIET)
             else -> SyncLine(name, "Waiting to sync", Glyph.CLOUD, Tone.QUIET)
         }

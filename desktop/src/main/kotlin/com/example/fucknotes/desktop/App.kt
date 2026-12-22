@@ -54,6 +54,7 @@ import com.example.fucknotes.desktop.ui.Workbench
 import com.example.fucknotes.desktop.ui.runShortcut
 import com.example.fucknotes.sync.RemoteStore
 import com.example.fucknotes.sync.SyncStatus
+import com.example.fucknotes.sync.offlineLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -317,7 +318,7 @@ internal class AppState(private val sessions: DesktopSessions, val settings: Set
         override fun export(uid: String, format: ExportFormat) {
             desk.work("Exporting…") { progress ->
                 val path = open.bench.files.export(uid, format, desk.editor?.takeIf { desk.current?.uid == uid }?.headingPages.orEmpty(), progress) ?: return@work
-                desk.say("Exported ${path.fileName}", if (platform == "macos") "Show in Finder" else "Show in folder") { reveal(path) }
+                desk.say(if (format == ExportFormat.PDF) "Saved ${path.fileName}" else "Exported ${path.fileName}", if (platform == "macos") "Show in Finder" else "Show in folder") { reveal(path) }
             }
         }
         override fun print(uid: String) { desk.work("Preparing to print…") { open.bench.files.print(uid, it) } }
@@ -378,8 +379,12 @@ internal fun FrameWindowScope.App(app: AppState, window: WindowState) {
     val devices = open.session.engine?.devices?.collectAsState()?.value.orEmpty()
     val pending by open.session.store.pending.collectAsState()
     val shell = remember(open) { app.actions(open) }
-    val sync = SyncState(open.session.account.takeIf { open.session.engine != null }, app.engineFailure ?: status, pending)
     val mac = platform == "macos"
+    val arriving = open.session.store.arriving.collectAsState().value.notes.values
+    val notes = remember(open.desk.index) { open.desk.index.notes.count { it.deletedAt == null } }
+    val bytes by produceState<Long?>(null, open, arriving.isEmpty(), notes) { value = open.session.store.bytesUsed() }
+    val sync = SyncState(open.session.account.takeIf { open.session.engine != null }, app.engineFailure ?: status, pending, arriving,
+        offlineLine(notes, arriving, bytes, levelWithAccount = status.lastSyncAt > 0, if (mac) "Mac" else "computer"))
     val chrome = remember(window.placement) {
         Chrome(if (mac && window.placement != WindowPlacement.Fullscreen) 70.dp else 0.dp, menu = !mac,
             drag = { modifier, content -> if (mac) WindowDraggableArea(modifier) { content() } else Box(modifier) { content() } })

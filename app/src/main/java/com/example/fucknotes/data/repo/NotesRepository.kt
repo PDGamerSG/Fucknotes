@@ -454,8 +454,8 @@ class NotesRepository(
         attachments.insert(attachment).also { touch(attachment.noteId) }
     }
 
-    /** How many pictures and recordings of a note have yet to come from the account. */
-    suspend fun awaitedMedia(noteId: Long): Int = db.syncDao().awaitedIn(noteId)
+    /** How many pages and pictures of a note have yet to come from the account. */
+    suspend fun awaitedPictures(noteId: Long): Int = db.syncDao().awaitedIn(noteId)
 
     /** The notes on the shelf that wait for some, with how far they are. */
     fun observeWaiting(): Flow<Map<Long, Arrival>> = db.observeWaiting()

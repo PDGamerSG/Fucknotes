@@ -212,6 +212,8 @@ class SyncEngine(
                 reconcile()
             } while (unfinished && ++rounds < MAX_ROUNDS)
             if (tidying && canWrite) returnLostBlobs()
+            // A file here can turn out damaged long after it came.
+            if (tidying) missing.wanted = true
             tidying = false
         }
         _status.update {

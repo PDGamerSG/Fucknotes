@@ -33,6 +33,7 @@ import com.example.fucknotes.document.plainText
 import com.example.fucknotes.document.ui.layOutPages
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
+import com.example.fucknotes.sync.stillDownloading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -149,10 +150,17 @@ internal class NoteFiles(private val library: Library, private val dialogs: File
     /** Asks where to, writes, and names the file. Null when the user thought better of it. */
     suspend fun export(uid: String, format: ExportFormat, headingPages: Map<String, Int> = emptyMap(), progress: (String) -> Unit): Path? {
         val note = library.read(uid) ?: return null
-        val path = dialogs.save("Export", note.firstTitle, format.extension) ?: return null
+        if (format != ExportFormat.TEXT) checkWhole(note)
+        val path = dialogs.save(if (format == ExportFormat.PDF) "Save as PDF" else "Export", note.firstTitle, format.extension) ?: return null
         progress("Exporting ${path.fileName}")
         write(note, format, path, headingPages)
         return path
+    }
+
+    /** Says so before the user is asked where to, when something of the note has yet to come. */
+    private suspend fun checkWhole(note: NoteDoc) {
+        val missing = note.media.filter { it.type == "IMAGE" }.distinctBy { it.sha256 }.count { library.store.blob(it) == null }
+        stillDownloading(missing, "computer")?.let { throw IOException(it) }
     }
 
     suspend fun write(note: NoteDoc, format: ExportFormat, path: Path, headingPages: Map<String, Int> = emptyMap()) = withContext(Dispatchers.Default) {
@@ -243,6 +251,7 @@ internal class NoteFiles(private val library: Library, private val dialogs: File
     /** Shows the system's print dialog. */
     suspend fun print(uid: String, progress: (String) -> Unit) {
         val note = library.read(uid) ?: return
+        checkWhole(note)
         progress("Preparing ${note.firstTitle}")
         withContext(Dispatchers.Default) { pdf(note) }.use { writer ->
             val job = PrinterJob.getPrinterJob()

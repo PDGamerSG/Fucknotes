@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.example.fucknotes.desktop.awaitedPicture
 import com.example.fucknotes.desktop.nightImage
 import com.example.fucknotes.desktop.rules
 import com.example.fucknotes.sync.MediaRef
@@ -56,6 +57,7 @@ internal fun DrawScope.paintPaper(state: InkState, view: Rect, scale: Float, nig
 
 /** The pictures in [view], each clipped to its page. One that is not here yet leaves a quiet frame. */
 internal fun DrawScope.paintPictures(state: InkState, view: Rect, scale: Float, night: Boolean, bitmap: (MediaRef) -> ImageBitmap?,
+                                     awaited: Set<String>,
                                      rectOf: (MediaRef) -> Rect = { PictureGeometry.rectOf(it, state.sheet) }) {
     for (ref in state.pictures) {
         val rect = rectOf(ref)
@@ -64,7 +66,7 @@ internal fun DrawScope.paintPictures(state: InkState, view: Rect, scale: Float, 
         clipRect(room.left, room.top, room.right, room.bottom) {
             val image = bitmap(ref)
             if (image == null) {
-                drawRect(if (night) NightEdge else DayEdge, rect.topLeft, rect.size)
+                if (ref.sha256 in awaited) awaitedPicture(rect, night) else drawRect(if (night) NightEdge else DayEdge, rect.topLeft, rect.size)
                 return@clipRect
             }
             withTransform({

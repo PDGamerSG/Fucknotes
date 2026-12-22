@@ -142,7 +142,7 @@ interface SyncDao {
     @Query("SELECT path FROM sync_blobs WHERE size < 0")
     fun observeAwaitedPaths(): Flow<List<String>>
 
-    @Query("SELECT COUNT(*) FROM attachments a INNER JOIN sync_blobs b ON b.path = a.path WHERE a.noteId = :noteId AND b.size < 0")
+    @Query("SELECT COUNT(*) FROM attachments a INNER JOIN sync_blobs b ON b.path = a.path WHERE a.noteId = :noteId AND a.type = 'IMAGE' AND b.size < 0")
     suspend fun awaitedIn(noteId: Long): Int
 
     @Query("SELECT COUNT(*) FROM notes WHERE deletedAt IS NULL")

@@ -50,6 +50,8 @@ internal class InkDesk(
     /** Pictures added while the note is open, which are on the page before they are on disk. */
     private val fresh = mutableStateMapOf<String, ImageBitmap>()
     var stored: Map<String, ImageBitmap> by mutableStateOf(emptyMap())
+    /** Pictures that have yet to come to this computer. */
+    var awaited: Set<String> by mutableStateOf(emptySet())
     fun bitmap(ref: MediaRef): ImageBitmap? = fresh[ref.sha256] ?: stored[ref.sha256]
 
     fun toggle(wanted: InkPanel, at: Float = anchor) {

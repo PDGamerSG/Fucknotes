@@ -18,9 +18,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
@@ -60,11 +60,12 @@ internal class DesktopDocumentHost(
 
     override suspend fun loadImage(sha256: String, extension: String, maxPixels: Int): ImageBitmap? = withContext(Dispatchers.IO) {
         val ref = MediaRef(sha256, extension, "IMAGE")
-        val file = store.blob(ref) ?: withTimeoutOrNull(ARRIVAL_MS) {
-            // The words of a new note come first, its pictures a moment later.
-            store.blobGeneration.first { store.blob(ref) != null }
-            store.blob(ref)
-        } ?: return@withContext null
+        var file = store.blob(ref)
+        if (file == null) {
+            // The words of a note come before its pictures, which can take until the next connection.
+            if (!store.awaits(sha256)) return@withContext null
+            file = store.blobGeneration.map { store.blob(ref) }.first { it != null } ?: return@withContext null
+        }
         try {
             Image.makeFromEncoded(Files.readAllBytes(file.toPath())).use { scaled(it, maxPixels) }
         } catch (error: CancellationException) {
@@ -141,7 +142,6 @@ internal class DesktopDocumentHost(
     companion object {
         /** Our own blocks, so that nothing is lost between two documents. */
         val DOCUMENT = DataFlavor("application/x-fucknotes-document; class=java.lang.String", "Fucknotes document")
-        private const val ARRIVAL_MS = 60_000L
     }
 }
 

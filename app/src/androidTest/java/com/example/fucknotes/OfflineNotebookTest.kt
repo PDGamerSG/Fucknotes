@@ -72,7 +72,7 @@ class OfflineNotebookTest {
         val id = db.syncDao().itemByUid(Kind.NOTE.key, "pdf")!!.localId
         assertEquals(PAGES, repo.attachmentsForNote(id).size)
         // Four come at a time, so up to three were cut off beside the one that failed.
-        val left = repo.awaitedMedia(id)
+        val left = repo.awaitedPictures(id)
         assertTrue("$left", left in PAGES - 9..PAGES - 6)
         val refusal = assertThrows(IOException::class.java) {
             runBlocking { NoteExporter(context, repo).export(repo.getNote(id)!!, ExportFormat.PDF) }
@@ -96,7 +96,7 @@ class OfflineNotebookTest {
         drive.reachable = false
         restart()
         repo = NotesRepository(db)
-        assertEquals(0, repo.awaitedMedia(id))
+        assertEquals(0, repo.awaitedPictures(id))
         val attachments = repo.attachmentsForNote(id)
         assertEquals(pages.map { it.size.toLong() }, attachments.map { File(it.path).length() })
         assertTrue("kept where the system never clears", attachments.all { it.path.startsWith(context.filesDir.path) })
@@ -119,7 +119,7 @@ class OfflineNotebookTest {
         val expired = engine()
         assertThrows(RemoteStore.SignInRequired::class.java) { runBlocking { expired.syncOnce() } }
         assertEquals("Second title", repo.getNote(id)!!.title)
-        assertEquals(0, repo.awaitedMedia(id))
+        assertEquals(0, repo.awaitedPictures(id))
         repo.deleteForever(listOf(id))
     }
 
