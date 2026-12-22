@@ -1,13 +1,15 @@
 package com.example.fucknotes.desktop.ink
 
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import com.example.fucknotes.desktop.DesktopTheme
-import com.example.fucknotes.desktop.NoteReader
+import com.example.fucknotes.desktop.InkReader
 import com.example.fucknotes.desktop.ReaderAssets
 import com.example.fucknotes.desktop.ReaderZoom
 import com.example.fucknotes.sync.NoteDoc
@@ -99,7 +101,7 @@ private class Bench(file: File) {
     })
 
     fun reader() {
-        open("reader") { NoteReader(note, ReaderAssets(), ReaderZoom()) }
+        open("reader") { val assets = remember { ReaderAssets() }; assets.inkPage(note)?.let { InkReader(it, false, assets, ReaderZoom(), Modifier) } }
         pan("reader: pan slowly", 0.2f)
         pan("reader: pan fast", 3f)
         scene.close()

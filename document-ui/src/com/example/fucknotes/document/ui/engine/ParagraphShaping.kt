@@ -94,7 +94,7 @@ internal class ParagraphShaping(private val shaper: Shaper) {
                 letterSpacing = (base.letterSpacing ?: 0f).sp, textAlign = align, textDirection = TextDirection.Content,
                 textIndent = TextIndent(indentFirst.sp, indentRest.sp), lineHeight = tallest.sp,
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
-                fontFeatureSettings = SEPARATE_LETTERS, lineBreak = LineBreak.Simple, hyphens = Hyphens.None, textMotion = TextMotion.Animated)
+                lineBreak = LineBreak.Simple, hyphens = Hyphens.None, fontFeatureSettings = Shaper.SINGLE_LETTERS, textMotion = TextMotion.Animated)
             val spans = ArrayList<AnnotatedString.Range<SpanStyle>>()
             for (run in runs) {
                 if (run.end <= from) continue
