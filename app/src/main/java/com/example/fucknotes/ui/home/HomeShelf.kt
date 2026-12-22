@@ -120,6 +120,7 @@ fun HomeShelf(
                             hasImages = (state.mediaByNote[note.id]?.images ?: 0) > 0,
                             hasAudio = (state.mediaByNote[note.id]?.audio ?: 0) > 0,
                             firstPageImagePath = state.firstPageImageByNote[note.id],
+                            arrival = state.waiting[note.id],
                             darkReader = note.appearance.isDark(state.settings.darkReader),
                             interaction = Modifier.holdToDrag(
                                 state = reorder,
@@ -176,6 +177,7 @@ fun HomeShelf(
                             note = note,
                             preview = previewOf(note),
                             firstPageImagePath = state.firstPageImageByNote[note.id],
+                            arrival = state.waiting[note.id],
                             darkReader = note.appearance.isDark(state.settings.darkReader),
                             selected = note.id in state.selection,
                             interaction = Modifier.holdToDrag(

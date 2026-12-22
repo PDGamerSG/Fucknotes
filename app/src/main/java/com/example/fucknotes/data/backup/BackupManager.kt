@@ -12,6 +12,7 @@ import com.example.fucknotes.data.db.SyncItemEntity
 import com.example.fucknotes.data.db.writeTransaction
 import com.example.fucknotes.data.ink.InkCache
 import com.example.fucknotes.sync.Kind
+import com.example.fucknotes.sync.keepMediaPlace
 import com.example.fucknotes.sync.pruneMedia
 import com.example.fucknotes.ui.editor.ink.PageInkStore
 import com.example.fucknotes.ui.home.PageCovers
@@ -41,7 +42,7 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
 
     @Serializable
     data class Payload(
-        val version: Int = FORMAT_VERSION,
+        val version: Int = 1,
         val exportedAt: Long = System.currentTimeMillis(),
         val notes: List<NoteDto> = emptyList(),
         val folders: List<FolderDto> = emptyList(),
@@ -69,6 +70,8 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         /** Light, dark or the app's own; empty in a backup from before it was carried. */
         val appearance: String = "",
         val syncUid: String? = null,
+        /** A document's own JSON; its words are in [body]. */
+        val documentJson: String = "",
     )
 
     @Serializable
@@ -89,6 +92,8 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         val type: String, val durationMs: Long, val createdAt: Long,
         val pageIndex: Int? = null, val pageX: Float = 0f, val pageY: Float = 0f,
         val pageWidth: Float = 0f, val pageHeight: Float = 0f, val syncExtension: String? = null,
+        /** Only for a file that had yet to come from the account, so that it still can after a restore. */
+        val awaitedSha256: String? = null,
     )
 
     /** Writes a full backup zip to [target] (a SAF document uri). Returns the note count written. */
@@ -96,7 +101,10 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         val notes = db.noteDao().allNotes()
         val attachments = db.attachmentDao().allAttachments()
         val identities = db.syncDao().items().associateBy { it.kind to it.localId }
+        val awaited = db.syncDao().awaitedRecords().associate { it.path to it.sha256 }
         val payload = Payload(
+            // A build from before documents would restore one as its bare words, so it has to refuse.
+            version = if (notes.any { it.type == NoteType.DOCUMENT }) FORMAT_VERSION else 1,
             notes = notes.map { it.toDto(identities[Kind.NOTE.key to it.id]?.uid) },
             folders = db.folderDao().allFolders().map {
                 FolderDto(it.id, it.name, it.parentId, it.colorArgb, it.createdAt, it.updatedAt,
@@ -106,7 +114,7 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
             noteTags = db.tagDao().allCrossRefs().map { NoteTagDto(it.noteId, it.tagId) },
             attachments = attachments.map {
                 AttachmentDto(it.id, it.noteId, File(it.path).name, it.type.name, it.durationMs, it.createdAt,
-                    it.pageIndex, it.pageX, it.pageY, it.pageWidth, it.pageHeight, it.syncExtension)
+                    it.pageIndex, it.pageX, it.pageY, it.pageWidth, it.pageHeight, it.syncExtension, awaited[it.path])
             },
         )
 
@@ -211,7 +219,9 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         val replacedPaths = mutableListOf<String>()
         val usedNames = mutableSetOf<String>()
         data.attachments.forEach { attachment ->
-            val file = staged[attachment.fileName] ?: return@forEach
+            val file = staged[attachment.fileName] ?: attachment.awaitedSha256?.let {
+                db.keepMediaPlace(context, it, attachment.syncExtension ?: File(attachment.fileName).extension)
+            } ?: return@forEach
             usedNames += attachment.fileName
             oldAttachments[attachment.id]?.let {
                 touched += it.noteId
@@ -254,7 +264,7 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         id, title, body, type.name, checklistJson, drawingJson, folderId, colorArgb,
         paperStyle.name, pinned, archived, locked, deletedAt, reminderAt, createdAt, updatedAt,
         lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, position,
-        appearance.name, syncUid,
+        appearance.name, syncUid, documentJson,
     )
 
     private fun NoteDto.toEntity() = NoteEntity(
@@ -281,10 +291,12 @@ class BackupManager(private val context: Context, private val db: AppDatabase) {
         pagesExplicitlyCreated = pagesExplicitlyCreated,
         position = if (position == 0L) createdAt else position,
         appearance = com.example.fucknotes.data.model.PageAppearance.fromStored(appearance),
+        documentJson = documentJson,
     )
 
     companion object {
-        const val FORMAT_VERSION = 1
+        /** 2 added documents. A backup without one still says 1, so older builds can read it. */
+        const val FORMAT_VERSION = 2
         private const val ENTRY_DATA = "data.json"
         private const val DIR_MEDIA = "media/"
         const val MIME = "application/zip"

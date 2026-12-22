@@ -7,9 +7,17 @@ import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.db.writeTransaction
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.sync.Kind
+import com.example.fucknotes.sync.observeWaiting
 import com.example.fucknotes.sync.pruneMedia
 import com.example.fucknotes.sync.recordUserRemoval
+import com.example.fucknotes.data.document.DocumentRepository
+import com.example.fucknotes.data.document.MergePart
+import com.example.fucknotes.data.document.documentOfChecklist
+import com.example.fucknotes.data.document.documentOfWords
+import com.example.fucknotes.data.document.mergeDocuments
+import com.example.fucknotes.document.NewerDocument
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.NotebookPageEdit
@@ -37,6 +45,8 @@ class NotesRepository(
     private val tags = db.tagDao()
     private val attachments = db.attachmentDao()
 
+    private val documents = DocumentRepository(db)
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     // ---- notes -------------------------------------------------------------
@@ -59,6 +69,8 @@ class NotesRepository(
     fun observeNote(id: Long): Flow<NoteEntity?> = notes.observeNote(id)
 
     suspend fun getNote(id: Long): NoteEntity? = notes.getNote(id)
+
+    suspend fun typeOf(id: Long): NoteType? = notes.typeOf(id)
 
     suspend fun createImportedNotebook(
         title: String, folderId: Long?, page: PageSpec, backgrounds: List<AttachmentEntity>,
@@ -244,8 +256,13 @@ class NotesRepository(
     suspend fun moveToFolder(ids: List<Long>, folderId: Long?) =
         notes.moveToFolder(ids, folderId, System.currentTimeMillis())
 
-    suspend fun setColor(ids: List<Long>, color: Int) =
+    suspend fun setColor(ids: List<Long>, color: Int) {
         notes.setColor(ids, color, System.currentTimeMillis())
+        // A document keeps its page colour with the rest of its page setup.
+        ids.filter { notes.typeOf(it) == NoteType.DOCUMENT }.forEach { id ->
+            notes.getNote(id)?.let { documents.setPageColor(it, color) }
+        }
+    }
 
     suspend fun setReminder(id: Long, at: Long?) =
         notes.setReminder(id, at, System.currentTimeMillis())
@@ -262,11 +279,15 @@ class NotesRepository(
         newId
     }
 
-    /** Concatenates several notes into one, in the order given. */
+    /**
+     * Concatenates several notes into one, in the order given. With a document among them the result
+     * is a document, so formatting and pictures are kept; otherwise it is a typed note.
+     */
     suspend fun merge(ids: List<Long>): Long? {
         if (ids.size < 2) return null
         val source = ids.mapNotNull { notes.getNote(it) }
         if (source.isEmpty()) return null
+        if (source.any { it.type == NoteType.DOCUMENT }) return mergeIntoDocument(source).also { trash(ids) }
         val now = System.currentTimeMillis()
         val body = source.joinToString("\n\n") { n ->
             buildString {
@@ -287,6 +308,19 @@ class NotesRepository(
         )
         trash(ids)
         return mergedId
+    }
+
+    private suspend fun mergeIntoDocument(source: List<NoteEntity>): Long {
+        val parts = source.map { note ->
+            MergePart(note.title, when (note.type) {
+                NoteType.DOCUMENT -> documents.read(note).also { if (it.problem != null) throw NewerDocument() }.document
+                NoteType.CHECKLIST -> documentOfChecklist(checklistOf(note))
+                NoteType.TEXT, NoteType.DRAWING, NoteType.NOTEBOOK -> documentOfWords(plainTextOf(note))
+            })
+        }
+        val id = documents.create(source.first().folderId, source.first().title.ifBlank { "Merged document" }, mergeDocuments(parts))
+        if (source.any { it.locked }) setLocked(listOf(id), true)
+        return id
     }
 
     // ---- shelf order -------------------------------------------------------
@@ -420,6 +454,12 @@ class NotesRepository(
         attachments.insert(attachment).also { touch(attachment.noteId) }
     }
 
+    /** How many pages and pictures of a note have yet to come from the account. */
+    suspend fun awaitedPictures(noteId: Long): Int = db.syncDao().awaitedIn(noteId)
+
+    /** The notes on the shelf that wait for some, with how far they are. */
+    fun observeWaiting(): Flow<Map<Long, Arrival>> = db.observeWaiting()
+
     suspend fun attachmentsForNote(noteId: Long): List<AttachmentEntity> = attachments.forNote(noteId)
 
     /** Commit the ink, page count and all backgrounds together, including imported PDF pages. */
@@ -497,7 +537,7 @@ class NotesRepository(
 
     /** Flattens any note type to searchable / exportable plain text. */
     fun plainTextOf(note: NoteEntity): String = when (note.type) {
-        NoteType.TEXT -> note.body
+        NoteType.TEXT, NoteType.DOCUMENT -> note.body
         NoteType.CHECKLIST -> checklistOf(note).joinToString("\n") {
             (if (it.checked) "[x] " else "[ ] ") + it.text
         }

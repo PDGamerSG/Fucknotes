@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Description
@@ -25,6 +26,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.example.fucknotes.media.DocumentType
 import com.example.fucknotes.ui.common.AppMenu
 import com.example.fucknotes.ui.common.AppMenuItem
 import com.example.fucknotes.ui.common.AppMenuLabel
@@ -44,15 +46,16 @@ import com.example.fucknotes.ui.common.ToolButton
 /** Everything the create menu can start. Kept as one type so the menu and its handler cannot drift. */
 enum class CreateAction(val label: String) {
     NEW_NOTEBOOK("New notebook"),
+    NEW_DOCUMENT("New document"),
     NEW_CANVAS("New canvas"),
     IMPORT_PDF("Import PDF"),
-    IMPORT_DOCX("Import Word (.docx)"),
+    IMPORT_DOCX("Import Word or text"),
     IMPORT_SLIDES("Import PowerPoint"),
     IMPORT_IMAGE("Image note"),
     ;
 
     companion object {
-        const val MIME_DOCX = com.example.fucknotes.media.DocumentType.MIME_DOCX
+        const val MIME_DOCX = DocumentType.MIME_DOCX
         const val MIME_PDF = com.example.fucknotes.media.DocumentType.MIME_PDF
         const val MIME_PPTX = com.example.fucknotes.media.DocumentType.MIME_PPTX
         const val MIME_PPT = com.example.fucknotes.media.DocumentType.MIME_PPT
@@ -97,7 +100,7 @@ fun SheetTopBar(
         drive()
         Spacer(Modifier.width(6.dp))
         ToolButton(icon = Icons.Outlined.CloudUpload, label = "Back up", onClick = onBackup)
-        ToolButton(icon = Icons.Outlined.FileDownload, label = "Export notes as PDF", onClick = onExport)
+        ToolButton(icon = Icons.Outlined.FileDownload, label = "Save notes as PDF", onClick = onExport)
         ToolButton(icon = Icons.Outlined.Search, label = "Search", onClick = onSearch)
         ToolButton(
             icon = if (layout == LayoutMode.GRID) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
@@ -135,9 +138,10 @@ fun CreateMenu(expanded: Boolean, onDismiss: () -> Unit, onPick: (CreateAction) 
                 action.label,
                 when (action) {
                     CreateAction.NEW_NOTEBOOK -> Icons.Outlined.MenuBook
+                    CreateAction.NEW_DOCUMENT -> Icons.Outlined.Description
                     CreateAction.NEW_CANVAS -> Icons.Outlined.Brush
                     CreateAction.IMPORT_PDF -> Icons.Outlined.PictureAsPdf
-                    CreateAction.IMPORT_DOCX -> Icons.Outlined.Description
+                    CreateAction.IMPORT_DOCX -> Icons.AutoMirrored.Outlined.Article
                     CreateAction.IMPORT_SLIDES -> Icons.Outlined.Slideshow
                     CreateAction.IMPORT_IMAGE -> Icons.Outlined.Image
                 },
@@ -177,5 +181,5 @@ private fun SortMenu(
 /** The note type a create action starts, or null for a picker. */
 fun CreateAction.noteType(): NoteType? = when (this) {
     CreateAction.NEW_CANVAS -> NoteType.DRAWING
-    CreateAction.NEW_NOTEBOOK, CreateAction.IMPORT_PDF, CreateAction.IMPORT_SLIDES, CreateAction.IMPORT_DOCX, CreateAction.IMPORT_IMAGE -> null
+    CreateAction.NEW_NOTEBOOK, CreateAction.NEW_DOCUMENT, CreateAction.IMPORT_PDF, CreateAction.IMPORT_SLIDES, CreateAction.IMPORT_DOCX, CreateAction.IMPORT_IMAGE -> null
 }

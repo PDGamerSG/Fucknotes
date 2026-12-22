@@ -13,6 +13,7 @@ import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.FolderEntity
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteMediaFlags
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.LayoutMode
@@ -23,6 +24,8 @@ import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.export.NoteExporter
 import com.example.fucknotes.media.DocumentImporter
+import com.example.fucknotes.document.templates.DocumentTemplate
+import com.example.fucknotes.document.templates.DocumentTemplates
 import com.example.fucknotes.media.DocumentType
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.reminder.ReminderScheduler
@@ -64,6 +67,8 @@ data class HomeUiState(
     val mediaByNote: Map<Long, NoteMediaFlags> = emptyMap(),
     /** First page image path, when a note has one (PDF imports use this for the shelf thumbnail). */
     val firstPageImageByNote: Map<Long, String> = emptyMap(),
+    /** Notes some of whose pictures or recordings are not on this device yet. */
+    val waiting: Map<Long, Arrival> = emptyMap(),
     /** Live note tally per folder id, for the rail's row counts. */
     val countByFolder: Map<Long?, Int> = emptyMap(),
     val loading: Boolean = true,
@@ -123,6 +128,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val mediaByNote: Map<Long, NoteMediaFlags>,
         val firstPageImageByNote: Map<Long, String>,
         val countByFolder: Map<Long?, Int>,
+        val waiting: Map<Long, Arrival>,
     )
 
     private val decorations = combine(
@@ -130,7 +136,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         repo.observeMediaFlags(),
         repo.observeFirstPageImages(),
         repo.observeFolderCounts(),
-    ) { labels, media, firstPageImages, counts ->
+        repo.observeWaiting(),
+    ) { labels, media, firstPageImages, counts, waiting ->
         Decorations(
             tagsByNote = labels.groupBy({ it.noteId }, { it.name }),
             mediaByNote = media.associateBy { it.noteId },
@@ -138,6 +145,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 .groupBy { it.noteId }
                 .mapValues { (_, images) -> images.first().path },
             countByFolder = counts,
+            waiting = waiting,
         )
     }
 
@@ -162,6 +170,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             mediaByNote = decor.mediaByNote,
             firstPageImageByNote = decor.firstPageImageByNote,
             countByFolder = decor.countByFolder,
+            waiting = decor.waiting,
             loading = false,
             progress = progress,
             busy = progress != null,
@@ -339,7 +348,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val ids = selection.value.toList()
         if (ids.size < 2) return
         viewModelScope.launch {
-            repo.merge(ids)?.let(onMerged)
+            try { repo.merge(ids)?.let(onMerged) } catch (_: com.example.fucknotes.document.NewerDocument) {
+                _message.value = "One of these documents cannot be read by this version of the app, so nothing was merged"
+                return@launch
+            }
             ids.forEach(OpenTabs::forget)
             selection.value = emptySet()
         }
@@ -372,7 +384,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * A deck is converted to a PDF first and then takes the same path, so both arrive as pages
      * with editable ink above them. The kind is decided from the document's type and name.
      */
-    fun importDocument(uri: Uri, onCreated: (Long) -> Unit) = viewModelScope.launch {
+    /** A picked Word file that waits for the answer to how it should be opened. */
+    private val _wordFile = MutableStateFlow<Uri?>(null)
+    val wordFile: StateFlow<Uri?> = _wordFile
+
+    fun cancelImport() { _wordFile.value = null }
+
+    fun importWord(uri: Uri, asDocument: Boolean, onCreated: (Long) -> Unit) {
+        _wordFile.value = null
+        importDocument(uri, asDocument, onCreated)
+    }
+
+    fun createDocument(template: DocumentTemplate, onCreated: (Long) -> Unit) = viewModelScope.launch {
+        // A blank page is named by whoever writes on it; the others say what they are.
+        val title = if (template === DocumentTemplates.blank) "" else template.name
+        onCreated(ServiceLocator.documents(getApplication()).create(currentFolderId(), title, template.create()))
+    }
+
+    fun importDocument(uri: Uri, onCreated: (Long) -> Unit) = importDocument(uri, null, onCreated)
+
+    private fun importDocument(uri: Uri, asDocument: Boolean?, onCreated: (Long) -> Unit) = viewModelScope.launch {
         if (progress.value != null) return@launch
         val app = getApplication<Application>()
         val folder = currentFolderId()
@@ -383,7 +414,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // Some pickers omit both the MIME type and the extension. Preserve the PDF fallback.
             val kind = importer.detect(uri) ?: DocumentType.Kind.PDF
             label = kind.label.replaceFirstChar { it.uppercase() }
-            val id = importer.import(uri, kind, folder) { progress.value = it }
+            if (kind == DocumentType.Kind.DOCX && asDocument == null) {
+                _wordFile.value = uri
+                return@launch
+            }
+            val id = importer.import(uri, kind, folder, asDocument == true) { progress.value = it }
             onCreated(id)
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
@@ -397,6 +432,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val notes = s.notes.filter { !selected || it.id in s.selection }
         return HomeExportTarget(if (notes.size == 1) notes.first().title.ifBlank { "Untitled" } else s.title,
             noteIds = notes.map { it.id })
+    }
+
+    /** A PDF may not lack a page, so this is said before the user is asked where it should go. */
+    fun whenDownloaded(target: HomeExportTarget, action: () -> Unit) = viewModelScope.launch {
+        val ids = target.folderId?.let { folder -> repo.notesInFolderTree(folder).map { it.id } } ?: target.noteIds
+        val missing = exporter.stillDownloading(ids)
+        if (missing != null) _message.value = missing else action()
     }
 
     fun saveExport(

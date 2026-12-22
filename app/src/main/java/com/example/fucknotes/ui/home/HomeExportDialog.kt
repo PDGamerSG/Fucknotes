@@ -27,7 +27,7 @@ fun HomeExportDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Export $title") },
+        title = { Text("Save $title as PDF") },
         text = {
             ImmersiveDialogWindow()
             Column {

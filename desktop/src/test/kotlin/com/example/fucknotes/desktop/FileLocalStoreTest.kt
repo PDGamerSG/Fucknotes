@@ -1,11 +1,13 @@
 package com.example.fucknotes.desktop
 
 import com.example.fucknotes.sync.Ancestor
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.sync.Base
 import com.example.fucknotes.sync.FolderDoc
 import com.example.fucknotes.sync.Kind
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
+import com.example.fucknotes.sync.WrongBytes
 import com.example.fucknotes.sync.StateHash
 import com.example.fucknotes.sync.sha256
 import kotlinx.coroutines.flow.first
@@ -34,7 +36,7 @@ class FileLocalStoreTest {
         val ref = MediaRef(sha256(image), "png", "IMAGE")
         val download = Files.createTempFile(store.tempDir.toPath(), "download-", ".tmp")
         Files.write(download, image)
-        store.addBlob(ref, download.toFile())
+        store.addBlob(ref.sha256, download.toFile())
         assertFalse(Files.exists(download))
         val folder = FolderDoc("library", "Library")
         val note = NoteDoc("../note", title = "A note", media = listOf(ref), folderUid = folder.uid, updatedAt = 42, locked = true)
@@ -85,15 +87,48 @@ class FileLocalStoreTest {
     }
 
     @Test
+    fun knowsWhatHasYetToComeAndSaysHowFarEachNoteIs() = runBlocking {
+        val root = temp.newFolder().toPath()
+        val store = FileLocalStore(root)
+        val pages = List(3) { "page $it".toByteArray() }
+        val media = pages.mapIndexed { i, it -> MediaRef(sha256(it), "png", "IMAGE", pageIndex = i) }
+        val pdf = NoteDoc("pdf", type = "NOTEBOOK", media = media, updatedAt = 1)
+        val newer = NoteDoc("newer", media = listOf(MediaRef(sha256("photo"), "png", "IMAGE")), updatedAt = 9)
+        for (note in listOf(pdf, newer)) assertTrue(store.apply(note, base("r1", note), null))
+        assertEquals("Newest note first, then page by page", newer.media.map { it.sha256 } + media.map { it.sha256 }, store.missingBlobs())
+        suspend fun arrive(bytes: ByteArray) = store.addBlob(sha256(bytes), Files.write(store.tempDir.toPath().resolve("part"), bytes).toFile())
+        arrive(pages[0])
+        assertEquals(Arrival(2, 3), store.arriving.first { it.notes["pdf"]?.missing == 2 }.notes["pdf"])
+        assertEquals(setOf(media[0].sha256), store.syncedBlobs())
+        assertTrue(store.awaits(media[1].sha256))
+        assertFalse(store.awaits(sha256("nobody names this")))
+
+        // Started again, with one file that a crash left empty and one that went bad.
+        arrive(pages[1]); arrive(pages[2])
+        store.close()
+        Files.write(root.resolve("blobs").resolve(media[0].sha256), ByteArray(0))
+        Files.writeString(root.resolve("blobs").resolve(media[1].sha256), "damaged")
+        val again = FileLocalStore(root)
+        assertEquals(listOf(newer.media[0].sha256, media[0].sha256), again.missingBlobs())
+        assertNull(again.blob(media[1]))
+        assertEquals(listOf(newer.media[0].sha256, media[0].sha256, media[1].sha256), again.missingBlobs())
+        assertEquals("damaged", Files.readString(Files.list(root.resolve("damaged")).use { it.toList() }.single()))
+        assertEquals(pdf, again.load(Kind.NOTE, "pdf")?.doc)
+        assertEquals(setOf(media[2].sha256), again.syncedBlobs())
+        assertTrue(again.bytesUsed() > 0)
+        again.close()
+    }
+
+    @Test
     fun rejectsBadDownloadsAndTreatsCorruptSavedBlobAsMissing() = runBlocking {
         val root = temp.newFolder().toPath()
         val store = FileLocalStore(root)
         val ref = MediaRef(sha256("expected"), "png", "IMAGE")
         val download = Files.writeString(store.tempDir.toPath().resolve("partial"), "wrong")
-        assertTrue(runCatching { store.addBlob(ref, download.toFile()) }.isFailure)
+        assertTrue(runCatching { store.addBlob(ref.sha256, download.toFile()) }.exceptionOrNull() is WrongBytes)
         assertNull(store.blob(ref))
         Files.writeString(download, "expected")
-        store.addBlob(ref, download.toFile())
+        store.addBlob(ref.sha256, download.toFile())
         Files.writeString(root.resolve("blobs").resolve(ref.sha256), "broken")
         assertNull(FileLocalStore(root).blob(ref))
     }
@@ -221,9 +256,10 @@ class FileLocalStoreTest {
 }
 
 /** A file as the 1.3.0 app left it. */
-internal fun write130(root: Path, note: NoteDoc, rev: String) {
+/** [whole] is the version in the account, where 1.3.0 could store less of it. */
+internal fun write130(root: Path, note: NoteDoc, rev: String, whole: NoteDoc = note) {
     val items = Files.createDirectories(root.resolve("items"))
-    val hash = note.hash()
+    val hash = whole.hash()
     Files.writeString(
         items.resolve("note.${sha256(note.uid)}.json"),
         """{"base":{"rev":"$rev","ancestors":[],"hash":{"content":"${hash.content}","meta":"${hash.meta}"}},"note":${desktopJson.encodeToString(note)},"stamp":"s-${note.uid}"}""",

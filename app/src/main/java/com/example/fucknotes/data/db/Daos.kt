@@ -8,15 +8,28 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.example.fucknotes.data.model.NoteType
+import com.example.fucknotes.data.model.PageAppearance
 import kotlinx.coroutines.flow.Flow
 
-// Home and the split picker never draw vector ink. Keep large ink strings out of SQLite's
-// sort buffers and out of the Compose state retained by the shelf.
-private const val SHELF_COLUMNS = """id, title, body, type, checklistJson,
+// Home and the split picker never draw vector ink or lay out documents. Keep those large strings
+// out of SQLite's sort buffers and out of the Compose state retained by the shelf.
+private const val SHELF_COLUMNS = """id, title,
+    CASE WHEN :includeInk OR type != 'DOCUMENT' THEN body ELSE substr(body, 1, 400) END AS body,
+    type, checklistJson,
     CASE WHEN :includeInk THEN drawingJson ELSE '' END AS drawingJson,
     folderId, colorArgb, paperStyle, lineColorArgb, lineSpacingDp, pageFormat, pageCount,
     pagesExplicitlyCreated, pinned, archived, locked, deletedAt, reminderAt, createdAt,
-    updatedAt, position, appearance"""
+    updatedAt, position, appearance,
+    CASE WHEN :includeInk THEN documentJson ELSE '' END AS documentJson"""
+
+/** For lists of any kind: a row to show and to open by id, never one to edit or to export. */
+private const val LIST_COLUMNS = """n.id, n.title,
+    CASE WHEN n.type = 'DOCUMENT' THEN substr(n.body, 1, 400) ELSE n.body END AS body,
+    n.type, n.checklistJson, '' AS drawingJson,
+    n.folderId, n.colorArgb, n.paperStyle, n.lineColorArgb, n.lineSpacingDp, n.pageFormat, n.pageCount,
+    n.pagesExplicitlyCreated, n.pinned, n.archived, n.locked, n.deletedAt, n.reminderAt, n.createdAt,
+    n.updatedAt, n.position, n.appearance, '' AS documentJson"""
 
 @Dao
 interface NoteDao {
@@ -68,8 +81,23 @@ interface NoteDao {
     @Query("UPDATE notes SET title = :title, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
     suspend fun rename(id: Long, title: String, now: Long)
 
+    /** The document editor writes only what it edits, so nothing else on the row is ever stale. */
+    @Query(
+        "UPDATE notes SET title = :title, body = :body, documentJson = :documentJson, appearance = :appearance, " +
+            "updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id"
+    )
+    suspend fun saveDocument(id: Long, title: String, body: String, documentJson: String, appearance: PageAppearance, now: Long)
+
+    /** The same for a document this build cannot read: its content stays exactly as it is. */
+    @Query("UPDATE notes SET title = :title, appearance = :appearance, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
+    suspend fun saveHeading(id: Long, title: String, appearance: PageAppearance, now: Long)
+
     @Query("SELECT title FROM notes WHERE id = :id AND deletedAt IS NULL")
     suspend fun tabTitle(id: Long): String?
+
+    /** What kind of editor a note needs, before any of its content is read. */
+    @Query("SELECT type FROM notes WHERE id = :id")
+    suspend fun typeOf(id: Long): NoteType?
 
     @Query("SELECT * FROM notes WHERE id = :id")
     fun observeNote(id: Long): Flow<NoteEntity?>
@@ -79,7 +107,7 @@ interface NoteDao {
 
     @Query(
         """
-        SELECT * FROM notes
+        SELECT $LIST_COLUMNS FROM notes n
         WHERE deletedAt IS NULL
           AND (title LIKE '%' || :query || '%' OR (locked = 0 AND body LIKE '%' || :query || '%'))
         ORDER BY pinned DESC, updatedAt DESC
@@ -87,10 +115,10 @@ interface NoteDao {
     )
     fun search(query: String): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    @Query("SELECT $LIST_COLUMNS FROM notes n WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
     fun observeTrash(): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
+    @Query("SELECT $LIST_COLUMNS FROM notes n WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
     suspend fun notesWithReminders(): List<NoteEntity>
 
     @Query("SELECT * FROM notes")
@@ -253,7 +281,7 @@ interface TagDao {
 
     @Query(
         """
-        SELECT n.* FROM notes n
+        SELECT $LIST_COLUMNS FROM notes n
         INNER JOIN note_tags nt ON nt.noteId = n.id
         WHERE nt.tagId = :tagId AND n.deletedAt IS NULL
         ORDER BY n.pinned DESC, n.updatedAt DESC
@@ -331,6 +359,13 @@ interface AttachmentDao {
 
     @Query("SELECT DISTINCT path FROM attachments WHERE path NOT IN (SELECT path FROM sync_blobs)")
     suspend fun unhashedPaths(): List<String>
+
+    /** The notes this shows on the first page of, whose cover it is part of. */
+    @Query("SELECT DISTINCT noteId FROM attachments WHERE path = :path AND (pageIndex = 0 OR pageIndex IS NULL)")
+    suspend fun coversWith(path: String): List<Long>
+
+    @Query("UPDATE attachments SET path = :to WHERE path = :from")
+    suspend fun movePath(from: String, to: String)
 
     @Query("SELECT EXISTS(SELECT 1 FROM attachments WHERE path = :path)")
     suspend fun referencesPath(path: String): Boolean

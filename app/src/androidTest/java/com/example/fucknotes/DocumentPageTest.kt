@@ -89,12 +89,17 @@ class DocumentPageTest {
 
     private fun at(block: String, offset: Int): Offset = editing.geometry!!.caret(DocPosition(block, offset), 0)!!.let { editing.view.toScreen(it.page, it.x, (it.top + it.bottom) / 2) }
 
-    /** What a keyboard gets from the app: a connection to the field that has the focus. */
+    /** What a keyboard gets from the app: a connection to the field that has the focus. It is there a moment after the focus is. */
     private fun keyboard(use: InputConnection.() -> Unit) {
-        rule.runOnUiThread {
-            fun focused(view: View): View? = if (view.isFocused) view else (view as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { focused(g.getChildAt(it)) } }
-            checkNotNull(checkNotNull(focused(rule.activity.window.decorView)).onCreateInputConnection(EditorInfo())).use()
+        fun focused(view: View): View? = if (view.isFocused) view else (view as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { focused(g.getChildAt(it)) } }
+        var connection: InputConnection? = null
+        rule.waitUntil(20_000) {
+            rule.runOnUiThread<Boolean> {
+                connection = focused(rule.activity.window.decorView)?.onCreateInputConnection(EditorInfo())
+                connection != null
+            }
         }
+        rule.runOnUiThread { connection!!.use() }
         rule.waitForIdle()
     }
 
@@ -134,6 +139,16 @@ class DocumentPageTest {
         InstrumentationRegistry.getInstrumentation().sendStringSync("yz")
         rule.waitForIdle()
         assertEquals("xyztwo", (editing.document.blocks[1] as Paragraph).text)
+    }
+
+    @Test fun aTapOnTheLineUnderTheCaretGoesThere() {
+        open(RichDocument(blocks = listOf(Paragraph("a", "one"), Paragraph("b", "two"))))
+        // The caret's handle hangs over the start of the next line, which must still take a tap.
+        for (block in listOf("a", "b")) {
+            page.performTouchInput { advanceEventTime(1_000); click(at(block, 0)) }
+            rule.waitForIdle()
+            assertEquals(DocPosition(block, 0), editing.state.caret)
+        }
     }
 
     @Test fun scrollingByFingerBringsUpNoKeyboard() {

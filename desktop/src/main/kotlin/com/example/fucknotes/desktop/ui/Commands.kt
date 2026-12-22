@@ -42,7 +42,7 @@ internal interface ShellActions {
 }
 
 internal enum class ExportFormat(val label: String, val extension: String) {
-    PDF("PDF…", "pdf"), DOCX("Word (.docx)…", "docx"), HTML("Web page (.html)…", "html"),
+    PDF("Save as PDF…", "pdf"), DOCX("Word (.docx)…", "docx"), HTML("Web page (.html)…", "html"),
     MARKDOWN("Markdown (.md)…", "md"), TEXT("Plain text…", "txt"), PNG("Pictures (.png)…", "png"),
 }
 
@@ -104,8 +104,9 @@ internal fun noteEntries(desk: Desk, shell: ShellActions, uids: Set<String>): Li
         }
     }
     line()
-    sub("Export", Glyph.EXPORT, open) {
-        if (one != null) for (format in exportFormats(one.type)) item(format.label) { shell.export(one.uid, format) }
+    item(ExportFormat.PDF.label, Glyph.EXPORT, enabled = open) { one?.let { shell.export(it.uid, ExportFormat.PDF) } }
+    sub("Export as", enabled = open) {
+        if (one != null) for (format in exportFormats(one.type) - ExportFormat.PDF) item(format.label) { shell.export(one.uid, format) }
     }
     item("Print…", Glyph.PRINT, Shortcut(Key.P, "P"), open) { one?.let { shell.print(it.uid) } }
     line()

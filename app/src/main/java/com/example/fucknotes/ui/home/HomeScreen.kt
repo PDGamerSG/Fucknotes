@@ -41,6 +41,9 @@ import com.example.fucknotes.data.model.LayoutMode
 import com.example.fucknotes.ui.components.ColorPickerDialog
 import com.example.fucknotes.ui.components.FolderPickerDialog
 import com.example.fucknotes.ui.components.TextPromptDialog
+import com.example.fucknotes.media.DocumentType
+import com.example.fucknotes.ui.document.ImportChoiceDialog
+import com.example.fucknotes.ui.document.NewDocumentDialog
 import com.example.fucknotes.ui.theme.brand
 import kotlinx.coroutines.launch
 
@@ -73,6 +76,8 @@ fun HomeScreen(
     var showMoveDialog by remember { mutableStateOf(false) }
     var showColorDialog by remember { mutableStateOf(false) }
     var showNewNotebook by remember { mutableStateOf(false) }
+    var showNewDocument by remember { mutableStateOf(false) }
+    val wordFile by viewModel.wordFile.collectAsStateWithLifecycle()
 
     val pickDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.importDocument(it, onOpenNote) }
@@ -110,8 +115,10 @@ fun HomeScreen(
         val target = viewModel.exportTarget(selected = true)
         if (target.folderId == null && target.noteIds.size == 1) {
             // One note is one PDF: nothing to choose between, so straight to where to save it.
-            viewModel.pendingExport = HomeExportRequest(target, HomeExportMode.COMBINED)
-            savePdf.launch("${com.example.fucknotes.export.ExportNames.safeBase(target.title)}.pdf")
+            viewModel.whenDownloaded(target) {
+                viewModel.pendingExport = HomeExportRequest(target, HomeExportMode.COMBINED)
+                savePdf.launch("${com.example.fucknotes.export.ExportNames.safeBase(target.title)}.pdf")
+            }
         } else exportTarget = target
     }
 
@@ -127,8 +134,9 @@ fun HomeScreen(
     val onCreate: (CreateAction) -> Unit = { action ->
         when (action) {
             CreateAction.NEW_NOTEBOOK -> showNewNotebook = true
+            CreateAction.NEW_DOCUMENT -> showNewDocument = true
             CreateAction.IMPORT_PDF -> pickDocument.launch(arrayOf(CreateAction.MIME_PDF))
-            CreateAction.IMPORT_DOCX -> pickDocument.launch(arrayOf(CreateAction.MIME_DOCX))
+            CreateAction.IMPORT_DOCX -> pickDocument.launch(DocumentType.editableTypes)
             CreateAction.IMPORT_SLIDES -> pickDocument.launch(arrayOf(CreateAction.MIME_PPTX, CreateAction.MIME_PPT))
             CreateAction.IMPORT_IMAGE -> pickImageNote.launch(arrayOf("image/*"))
 
@@ -284,16 +292,28 @@ fun HomeScreen(
         )
     }
 
+    if (showNewDocument) {
+        NewDocumentDialog(onDismiss = { showNewDocument = false }) { template ->
+            showNewDocument = false
+            viewModel.createDocument(template, onOpenNote)
+        }
+    }
+
+    wordFile?.let { file ->
+        ImportChoiceDialog(onDismiss = viewModel::cancelImport) { asDocument -> viewModel.importWord(file, asDocument, onOpenNote) }
+    }
+
     exportTarget?.let { target ->
         HomeExportDialog(target.title, state.busy, onDismiss = { exportTarget = null }) { mode ->
             exportTarget = null
-            val request = HomeExportRequest(target, mode)
-            viewModel.pendingExport = request
-            val name = com.example.fucknotes.export.ExportNames.safeBase(target.title)
-            when (mode) {
-                HomeExportMode.COMBINED -> savePdf.launch("$name.pdf")
-                HomeExportMode.ZIP -> saveZip.launch("$name.zip")
-                HomeExportMode.SEPARATE -> saveFolder.launch(null)
+            viewModel.whenDownloaded(target) {
+                viewModel.pendingExport = HomeExportRequest(target, mode)
+                val name = com.example.fucknotes.export.ExportNames.safeBase(target.title)
+                when (mode) {
+                    HomeExportMode.COMBINED -> savePdf.launch("$name.pdf")
+                    HomeExportMode.ZIP -> saveZip.launch("$name.zip")
+                    HomeExportMode.SEPARATE -> saveFolder.launch(null)
+                }
             }
         }
     }

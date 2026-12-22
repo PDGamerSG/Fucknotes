@@ -51,12 +51,17 @@ internal suspend fun loadPageImage(path: String, maxEdge: Int = 2048): Bitmap? =
 
 /** Only visible pages are decoded; a long PDF never allocates a bitmap for every page. */
 @Composable
-internal fun rememberPageImages(attachments: List<AttachmentEntity>, maxEdge: Int = 2048): Map<Long, Bitmap> {
-    val images by produceState<Map<Long, Bitmap>>(emptyMap(), attachments, maxEdge) {
+internal fun rememberPageImages(
+    attachments: List<AttachmentEntity>, maxEdge: Int = 2048,
+    /** Of these pictures, the files that have yet to come. One is decoded as soon as it leaves this set. */
+    awaited: Set<String> = rememberAwaited(attachments),
+): Map<Long, Bitmap> {
+    val images by produceState<Map<Long, Bitmap>>(emptyMap(), attachments, maxEdge, awaited) {
         // Publish the visible page immediately. A fling can change the band before all its
         // neighbours decode, so never hold a cache hit back behind a slow file.
         val ready = mutableMapOf<Long, Bitmap>()
         val missing = attachments.filter { image ->
+            if (image.path in awaited) return@filter false
             val hit = imageCache.get("${image.path}:$maxEdge")
             if (hit != null) ready[image.id] = hit
             hit == null
@@ -117,7 +122,8 @@ internal fun PageImages(
             }
         }
     }
-    val bitmaps = rememberPageImages(near, edge)
+    val awaited = rememberAwaited(near)
+    val bitmaps = rememberPageImages(near, edge, awaited)
     Canvas(Modifier.fillMaxSize()) {
         val bounds = camera.visibleWorldBounds(size.width, size.height)
         drawIntoCanvas { canvas ->
@@ -129,7 +135,8 @@ internal fun PageImages(
                 val image = moving?.takeIf { it.id == stored.id } ?: stored
                 val top = NotebookLayout.topOf(image.pageIndex ?: 0, page) + image.pageY
                 if (!bounds.overlaps(image.pageX, top, image.pageX + image.pageWidth, top + image.pageHeight)) return@forEach
-                bitmaps[image.id]?.let { bitmap -> drawPageImage(native, image, bitmap, page, notebook, darkReader) }
+                if (image.path in awaited) drawAwaitedImage(native, image, page, notebook, darkReader)
+                else bitmaps[image.id]?.let { bitmap -> drawPageImage(native, image, bitmap, page, notebook, darkReader) }
             }
             native.restore()
         }

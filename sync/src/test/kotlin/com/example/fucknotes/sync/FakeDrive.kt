@@ -33,6 +33,14 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
 
     /** Answers the next requests that match with this status, once each. */
     val failures = java.util.concurrent.ConcurrentLinkedQueue<Pair<Regex, Int>>()
+    /** Breaks the next answers that match off halfway, once each. */
+    val cuts = java.util.concurrent.ConcurrentLinkedQueue<Regex>()
+    /** No answer to anybody, as without a network. */
+    @Volatile var unreachable = false
+    /** The network goes after this many more downloads. */
+    @Volatile var downloadsLeft = Int.MAX_VALUE
+    val downloads = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile var downloadDelayMs = 0L
     @Volatile var rejectedToken: String? = null
     @Volatile var requests = 0
 
@@ -46,6 +54,14 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
     val url = "http://127.0.0.1:${server.address.port}"
 
     fun files(token: String): List<Stored> = synchronized(this) { folders[token]?.files?.values?.toList().orEmpty() }
+
+    /** A file that is gone without any device having deleted it. Its bytes, to give them back. */
+    fun lose(token: String, name: String): ByteArray? = synchronized(this) {
+        val folder = folders[token] ?: return null
+        val file = folder.files.values.firstOrNull { it.name == name } ?: return null
+        folder.files.remove(file.id); folder.log += file.id
+        file.bytes
+    }
 
     override fun close() = server.stop(0)
 
@@ -62,11 +78,13 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
         val query = exchange.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }
             .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
         val method = exchange.requestHeaders.getFirst("X-HTTP-Method-Override") ?: exchange.requestMethod
+        if (unreachable) return // closing the exchange without an answer breaks the connection
         requests++
         failures.firstOrNull { it.first.containsMatchIn("$method $path") }?.let {
             failures.remove(it)
             return exchange.reply(it.second, """{"error":{"message":"made to fail","errors":[{"reason":"test"}]}}""")
         }
+        if (downloadDelayMs > 0 && method == "GET" && path.startsWith("/drive/v3/files/")) Thread.sleep(downloadDelayMs)
         synchronized(this) {
             if (path.startsWith("/session/")) {
                 val (folder, meta) = uploads.remove(path.substringAfterLast('/')) ?: return exchange.reply(404, "{}")
@@ -81,8 +99,11 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
                 path == "/drive/v3/changes/startPageToken" -> exchange.reply(200, """{"startPageToken":"${folder.log.size}"}""")
                 path == "/drive/v3/changes" -> exchange.reply(200, changes(folder, query.getValue("pageToken").toInt()))
                 path == "/drive/v3/files" -> exchange.reply(200, buildJsonObject {
-                    val since = query["q"]?.let { java.time.Instant.parse(it.substringAfter("'").substringBefore("'")).toEpochMilli() } ?: 0
-                    put("files", buildJsonArray { folder.files.values.filter { it.createdAt > since }.forEach { add(describe(it)) } })
+                    val since = query["q"]?.let { java.time.Instant.parse(it.substringAfter("'").substringBefore("'")).toEpochMilli() }
+                    // Like the real one, which gives only the newest of what was made just now.
+                    val shown = if (since == null) folder.files.values else
+                        folder.files.values.filter { it.createdAt > since }.asReversed().take(query.getValue("pageSize").toInt())
+                    put("files", buildJsonArray { shown.forEach { add(describe(it)) } })
                 }.toString())
                 path == "/upload/drive/v3/files" && query["uploadType"] == "resumable" -> {
                     val key = "u${nextId++}"
@@ -95,7 +116,16 @@ class FakeDrive(port: Int = 0) : AutoCloseable {
                     exchange.reply(200, add(folder, meta, bytes))
                 }
                 id !in folder.files -> exchange.reply(404, """{"error":{"message":"File not found"}}""")
-                method == "GET" -> exchange.reply(200, folder.files.getValue(id).bytes)
+                method == "GET" -> {
+                    val file = folder.files.getValue(id)
+                    if (file.name.startsWith("blob.")) {
+                        if (downloadsLeft-- <= 0) { unreachable = true; return }
+                        downloads.incrementAndGet()
+                    }
+                    val cut = cuts.firstOrNull { it.containsMatchIn(file.name) }?.also(cuts::remove)
+                    if (cut == null) exchange.reply(200, file.bytes)
+                    else { exchange.sendResponseHeaders(200, file.bytes.size.toLong()); exchange.responseBody.write(file.bytes, 0, file.bytes.size / 2) }
+                }
                 method == "DELETE" -> { folder.files.remove(id); folder.log += id; exchange.reply(204, "") }
                 method == "PATCH" -> {
                     val file = folder.files.getValue(id)

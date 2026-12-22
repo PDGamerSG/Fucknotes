@@ -21,6 +21,7 @@ import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.PageSpec
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.NoteType
+import com.example.fucknotes.export.DocumentExporter
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.ui.editor.ink.PageInkStore
 import com.example.fucknotes.ui.editor.ink.drawPageImage
@@ -91,6 +92,7 @@ internal object PageCovers {
         val note = repo.getNote(id)?.takeIf { !it.locked } ?: return null
         val spec = PageSpec.decode(note.pageFormat)
         if (note.type == NoteType.DRAWING) return canvas(InkCodec.decode(note.drawingJson), dark)
+        if (note.type == NoteType.DOCUMENT) return DocumentExporter(context).cover(note, dark, 498)
         if (note.type != NoteType.NOTEBOOK) return null
 
         val images = repo.attachmentsForNote(id).filter {

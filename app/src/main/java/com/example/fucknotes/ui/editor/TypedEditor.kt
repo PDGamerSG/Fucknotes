@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -128,8 +129,9 @@ fun TypedEditor(
                         Spacer(Modifier.height(80.dp))
                     }
 
-                    // The ink types are drawn by InkEditor; this branch cannot be reached.
-                    NoteType.DRAWING, NoteType.NOTEBOOK -> Box(Modifier.fillMaxSize())
+                    // The ink types are drawn by InkEditor and documents have a screen of their
+                    // own; this branch cannot be reached.
+                    NoteType.DRAWING, NoteType.NOTEBOOK, NoteType.DOCUMENT -> Box(Modifier.fillMaxSize())
                 }
             }
 
@@ -220,6 +222,7 @@ internal fun AttachmentStrip(
     darkReader: Boolean = false,
 ) {
     if (attachments.isEmpty()) return
+    val awaited = com.example.fucknotes.ui.editor.ink.rememberAwaited(attachments)
     LazyRow(
         modifier
             .fillMaxWidth()
@@ -230,7 +233,11 @@ internal fun AttachmentStrip(
         items(attachments, key = { it.id }) { attachment ->
             when (attachment.type) {
                 AttachmentType.IMAGE -> Box {
-                    Image(
+                    if (attachment.path in awaited) Box(
+                        Modifier.size(110.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) { AwaitedLabel("Not here yet") }
+                    else Image(
                         painter = rememberAsyncImagePainter(attachment.path),
                         contentDescription = "Attached image",
                         contentScale = ContentScale.Crop,
@@ -255,7 +262,9 @@ internal fun AttachmentStrip(
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { onPlay(attachment.path) }) {
+                    if (attachment.path in awaited) {
+                        Box(Modifier.padding(horizontal = 8.dp)) { AwaitedLabel("Not here yet") }
+                    } else IconButton(onClick = { onPlay(attachment.path) }) {
                         Icon(
                             if (playingPath == attachment.path) Icons.Filled.Stop else Icons.Filled.PlayArrow,
                             contentDescription = "Play recording",
@@ -268,6 +277,16 @@ internal fun AttachmentStrip(
                 }
             }
         }
+    }
+}
+
+/** On the place of a picture or recording that the account still has to send. */
+@Composable
+private fun AwaitedLabel(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

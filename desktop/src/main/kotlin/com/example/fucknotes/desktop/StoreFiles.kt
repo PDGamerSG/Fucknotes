@@ -118,7 +118,7 @@ internal class HeaderCache(private val path: Path, scope: CoroutineScope, privat
 
     private companion object {
         /** Raise it when what a [NoteHead] holds changes. */
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }
 

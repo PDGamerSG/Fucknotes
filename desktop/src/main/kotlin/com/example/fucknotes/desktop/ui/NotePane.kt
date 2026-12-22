@@ -222,7 +222,7 @@ private fun NoteBar(bench: Workbench, shell: ShellActions, head: NoteHead, sessi
             if (session != null && (head.type == "TEXT" || head.type == "CHECKLIST")) IconButton(Glyph.IMAGE, "Add pictures") { desk.act { bench.files.attachPictures(session) } }
             IconButton(if (head.pinned) Glyph.PIN_OFF else Glyph.PIN, if (head.pinned) "Unpin" else "Pin to top", selected = head.pinned) { desk.pin(setOf(head.uid), !head.pinned) }
             Box {
-                IconButton(Glyph.EXPORT, "Export", enabled = session != null, selected = export) { export = true }
+                IconButton(Glyph.EXPORT, "Save as PDF, export or print", enabled = session != null, selected = export) { export = true }
                 Menu(export, { export = false }, exportFormats(head.type).map { format -> MenuItem.Action(format.label) { shell.export(head.uid, format) } } +
                     MenuItem.Line + MenuItem.Action("Print…", Glyph.PRINT, Shortcut(Key.P, "P").label) { shell.print(head.uid) }, alignEnd = true)
             }

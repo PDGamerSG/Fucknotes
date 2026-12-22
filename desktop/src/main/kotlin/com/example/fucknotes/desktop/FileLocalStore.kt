@@ -1,5 +1,6 @@
 package com.example.fucknotes.desktop
 
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.sync.Base
 import com.example.fucknotes.sync.Doc
 import com.example.fucknotes.sync.FolderDoc
@@ -9,16 +10,20 @@ import com.example.fucknotes.sync.LocalItem
 import com.example.fucknotes.sync.LocalStore
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
+import com.example.fucknotes.sync.StateHash
+import com.example.fucknotes.sync.WrongBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -169,19 +174,92 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
         val path = blobPath(ref.sha256)
         if (!path.isRegularFile()) return@withContext null
         if (ref.sha256 !in verifiedBlobs) {
-            if (runCatching { digest(path) }.getOrNull() != ref.sha256) return@withContext null
+            // One that cannot be read right now is not damaged, and stays.
+            val found = runCatching { digest(path) }.getOrNull() ?: return@withContext null
+            if (found != ref.sha256) {
+                // Out of the way, so that the account's copy can take its place.
+                runCatching { setAside(path) }
+                present.remove(ref.sha256)
+                countArrivals()
+                return@withContext null
+            }
             verifiedBlobs.add(ref.sha256)
         }
         path.toFile()
     }
 
-    override suspend fun addBlob(ref: MediaRef, file: File) = withContext(Dispatchers.IO) {
+    override suspend fun missingBlobs(): List<String> = lock.withLock {
+        live().sortedByDescending { it.updatedAt }.flatMap { it.media }.distinct().filter { it !in present }
+    }
+
+    override suspend fun syncedBlobs(): Set<String> = lock.withLock {
+        headers.values.filter { !it.removed && it.base != null }.flatMap { it.note?.media.orEmpty() }.filterTo(HashSet()) { it in present }
+    }
+
+    override suspend fun addBlob(sha256: String, file: File) = withContext(Dispatchers.IO) {
         val source = file.toPath()
-        require(digest(source) == ref.sha256) { "Downloaded media failed its checksum" }
-        moveInto(source, blobPath(ref.sha256))
-        verifiedBlobs.add(ref.sha256)
+        if (digest(source) != sha256) throw WrongBytes(sha256)
+        moveInto(source, blobPath(sha256))
+        verifiedBlobs.add(sha256)
+        arrived(sha256)
+    }
+
+    // ---- what is here for reading offline --------------------------------------------------------
+
+    /** The files that notes wait for, and how far each note is that waits for some. */
+    internal class Arrivals(val files: Set<String> = emptySet(), val notes: Map<String, Arrival> = emptyMap())
+
+    /** The names of the pictures and recordings that are here. An empty file is one that a full disk cut off. */
+    private val present: MutableSet<String> by lazy {
+        val names = ConcurrentHashMap.newKeySet<String>()
+        Files.walkFileTree(blobsDir, emptySet(), 1, object : java.nio.file.SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): java.nio.file.FileVisitResult {
+                if (attrs.isRegularFile && attrs.size() > 0) names += file.fileName.toString()
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+        })
+        names
+    }
+
+    private val arrivals = MutableStateFlow(Arrivals())
+    internal val arriving = arrivals.asStateFlow()
+    private val recount = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        // Beside the first picture of the window, which does not wait for this.
+        scope.launch {
+            for (ask in recount) arrivals.value = lock.withLock {
+                val files = HashSet<String>()
+                val notes = HashMap<String, Arrival>()
+                for (note in live()) {
+                    val missing = note.media.filter { it !in present }
+                    if (missing.isEmpty()) continue
+                    files += missing
+                    if (note.deletedAt == null) notes[note.uid] = Arrival(missing.size, note.media.size)
+                }
+                Arrivals(files, notes)
+            }
+        }
+        countArrivals()
+    }
+
+    private fun live(): List<NoteHead> = headers.values.mapNotNull { header -> header.note?.takeUnless { header.removed } }
+
+    private fun countArrivals() { recount.trySend(Unit) }
+
+    private fun arrived(sha256: String) {
+        present.add(sha256)
         blobUpdates.value++
-        Unit
+        countArrivals()
+    }
+
+    /** Whether a note names this file and it has yet to come. */
+    internal suspend fun awaits(sha256: String): Boolean =
+        withContext(Dispatchers.IO) { sha256 !in present && lock.withLock { live().any { sha256 in it.media } } }
+
+    /** What the notes take up on this computer. */
+    internal suspend fun bytesUsed(): Long = withContext(Dispatchers.IO) {
+        listOf(itemsDir, blobsDir).sumOf { folder -> Files.list(folder).use { files -> files.mapToLong { runCatching { Files.size(it) }.getOrDefault(0) }.sum() } }
     }
 
     // ---- what the user does ----------------------------------------------------------------------
@@ -244,7 +322,7 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
         val target = blobPath(name)
         if (!target.isRegularFile() || Files.size(target) != bytes.size.toLong()) {
             writeAtomically(target, bytes)
-            blobUpdates.value++
+            arrived(name)
         }
         verifiedBlobs.add(name)
         name
@@ -260,7 +338,7 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
         val old = Files.list(blobsDir).use { paths ->
             paths.filter { it.fileName.toString() !in used && now - Files.getLastModifiedTime(it).toMillis() > WEEK_MS }.toList()
         }
-        old.forEach { verifiedBlobs.remove(it.fileName.toString()); Files.deleteIfExists(it) }
+        old.forEach { verifiedBlobs.remove(it.fileName.toString()); present.remove(it.fileName.toString()); Files.deleteIfExists(it) }
         old.size
     }
 
@@ -271,6 +349,7 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
                 val copy = Files.createTempFile(tempDir.toPath(), "join-", ".part")
                 Files.copy(path, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 moveInto(copy, blobsDir.resolve(path.fileName))
+                arrived(path.fileName.toString())
             }
         }
         var added = 0
@@ -330,6 +409,7 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
         headerCache.changed()
         library.value = snapshot()
         countPending()
+        countArrivals()
     }
 
     private fun snapshot(): LibraryIndex {
@@ -360,12 +440,23 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
         })
         val found = files.parallelStream().map { (path, attributes) ->
             known[path.fileName.toString()]?.takeIf { it.size == attributes.size() && it.modified == attributes.modified() }
-                ?: read(path)?.header(path, attributes)
+                ?: read(path)?.wholeOrUnread()?.header(path, attributes)
         }.toList()
         damaged = found.count { it == null }
         val changed = found.size != known.size || found.any { it != null && known[it.file] !== it }
         if (changed) headerCache.changed()
         return found.filterNotNull().associateByTo(LinkedHashMap(found.size * 2)) { Key(it.kind, it.uid) }
+    }
+
+    /**
+     * Up to 1.3.0 a page whose file was not to be found was taken out of the note as it was stored,
+     * beside the hash of the whole version. Such a note must never pass for that version, or the next
+     * edit would take the page from every device. With a base nobody has, the engine reads the
+     * version again, and an edit made before that is kept beside it.
+     */
+    private fun Entry.wholeOrUnread(): Entry {
+        val whole = note == null || base == null || stamp != syncedStamp || note.hash().content == base.hash.content
+        return if (whole) this else copy(base = Base("", emptyList(), StateHash("", "")))
     }
 
     /** A file nobody could read makes way for a good one, but is not thrown away. */

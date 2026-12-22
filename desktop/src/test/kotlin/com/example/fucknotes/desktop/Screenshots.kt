@@ -3,6 +3,7 @@ package com.example.fucknotes.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -29,7 +30,9 @@ import com.example.fucknotes.desktop.ui.WindowFrame
 import com.example.fucknotes.desktop.ui.Workbench
 import com.example.fucknotes.sync.DeviceInfo
 import com.example.fucknotes.sync.RemoteStore
+import com.example.fucknotes.sync.DISK_FULL
 import com.example.fucknotes.sync.SyncStatus
+import com.example.fucknotes.sync.offlineLine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -99,7 +102,20 @@ private val SHOTS = listOf(
     Shot("toast", 1100, 720) { desk.open("typed"); desk.trash(setOf("bread")) },
     Shot("reconnect", 1100, 720, status = SyncStatus(SyncStatus.Phase.SIGN_IN), pending = 3) { desk.open("typed") },
     Shot("local", 1100, 720, account = false) { desk.open("typed") },
+    Shot("downloading") { arriving(); desk.open("arriving") },
+    Shot("downloading-dark", dark = true) { arriving(); desk.open("arriving") },
+    Shot("settings-downloading", 1100, 720) { arriving(); desk.dialog = DeskDialog.Settings(SettingsPage.SYNC) },
+    Shot("settings-full", 1100, 720, status = SyncStatus(SyncStatus.Phase.IDLE, mediaProblem = DISK_FULL)) { arriving(); desk.dialog = DeskDialog.Settings(SettingsPage.SYNC) },
 )
+
+/** A PDF notebook from the account of which one page is here. */
+private suspend fun Stage.arriving() {
+    val here = desk.library.store.addMedia(coastPicture(595, 842))
+    val media = List(12) { com.example.fucknotes.sync.MediaRef(if (it == 1) here else com.example.fucknotes.sync.sha256("page $it"), "png", "IMAGE", pageIndex = it, width = 595f, height = 842f) }
+    val note = com.example.fucknotes.sync.NoteDoc("arriving", "Lecture slides", "NOTEBOOK", paperStyle = "PLAIN", colorArgb = -1, pageCount = 12, media = media, updatedAt = System.currentTimeMillis())
+    desk.library.store.apply(note, com.example.fucknotes.sync.Base("r1", emptyList(), note.hash()), null)
+    settle()
+}
 
 /** Renders the whole window off-screen: `screenshots <folder> [name…]`. */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -121,8 +137,10 @@ fun main(args: Array<String>) = runBlocking {
         val covers = Covers(null, { files.pictures(it, maxPixels = 640) }, store.blobGeneration) { library.read(it) }
         val device = DeviceInfo("desktop", "MacBook Air", "macos", lastSeenAt = now)
         val devices = listOf(device, DeviceInfo("tablet", "Galaxy Tab S9", "android", lastSeenAt = now), DeviceInfo("office", "Office PC", "windows", lastSeenAt = now - 5 * 3_600_000L))
-        val sync = SyncState(RemoteStore.Account("alex@example.com", "Alex Morgan").takeIf { shot.account }, shot.status.copy(lastSyncAt = now - 60_000), shot.pending)
         val scene = ImageComposeScene((shot.width * SCALE).toInt(), (shot.height * SCALE).toInt(), Density(SCALE), coroutineContext = coroutineContext) {
+            val arriving = store.arriving.collectAsState().value.notes.values
+            val sync = SyncState(RemoteStore.Account("alex@example.com", "Alex Morgan").takeIf { shot.account }, shot.status.copy(lastSyncAt = now - 60_000), shot.pending, arriving,
+                offlineLine(desk.index.notes.count { it.deletedAt == null }, arriving, 1_234_000_000, levelWithAccount = true, "Mac"))
             DesktopTheme(shot.dark, settings.value.accent, reducedMotion = true) {
                 WindowFrame(bench, covers, sync, SampleActions, Chrome(if (shot.menu) 0.dp else 70.dp, shot.menu)) {
                     AccountPage(sync, devices, device, busy = false, message = null, available = true, SampleActions)

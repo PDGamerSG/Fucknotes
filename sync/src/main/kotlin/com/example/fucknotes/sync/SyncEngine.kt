@@ -1,7 +1,6 @@
 package com.example.fucknotes.sync
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -16,7 +15,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -31,6 +29,8 @@ data class SyncStatus(
     val lastSyncAt: Long = 0,
     /** Locked notes that were never synced; they stay on their device. */
     val heldBack: Int = 0,
+    /** Why the missing pictures and recordings are not coming. Blank while nothing stands in their way. */
+    val mediaProblem: String = "",
 ) {
     enum class Phase { IDLE, SYNCING, OFFLINE, SIGN_IN, ERROR }
 }
@@ -51,6 +51,8 @@ class SyncEngine(
     /** False for a device that only shows notes: it never writes notes, only its own device entry. */
     private val canWrite: Boolean = true,
     private val timing: Timing = Timing(),
+    /** Downloads stop while this little space is left, so that there is always room to write. */
+    spareBytes: Long = 100L * 1024 * 1024,
 ) {
     data class Timing(
         /** How often to look while things are changing, here or elsewhere. */
@@ -86,13 +88,37 @@ class SyncEngine(
     /** True until the first pass after a full listing is done: the time to clear leftovers. */
     private var tidying = true
 
+    private val missing = MissingMedia(local, remote, ::blobFile, { files.remove(it) }, spareBytes)
+
     // ---- entry points ----------------------------------------------------------------------------
 
-    /** One full pass, whether or not anything seems to have changed. Throws what stopped it. */
-    suspend fun syncOnce() = guarded { pass(force = true) }
+    /** One full pass and every missing file, whether or not anything seems to have changed. Throws what stopped it. */
+    suspend fun syncOnce() {
+        guarded { pass(force = true) }
+        try {
+            fetchMissing()
+        } catch (error: Exception) {
+            // While [run] is at work its next pass finds this out; here nobody else would say it.
+            if (error !is CancellationException && !isDiskFull(error, local.tempDir)) report(error)
+            throw error
+        }
+    }
 
     /** Syncs until cancelled. Problems end up in [status] and are tried again, ever less often. */
     suspend fun run(): Unit = coroutineScope {
+        // Beside the passes, so that an edit does not wait for the five hundred pages of a PDF.
+        val fetches = Channel<Unit>(Channel.CONFLATED)
+        launch {
+            for (signal in fetches) {
+                try {
+                    fetchMissing()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Still marked as wanted: the next pass that gets through starts it again.
+                }
+            }
+        }
         val edits = Channel<Unit>(Channel.CONFLATED)
         // A flag beside the channel: a signal received just as a wait times out would be lost.
         val edited = AtomicBoolean(true)
@@ -102,6 +128,7 @@ class SyncEngine(
             val force = edited.getAndSet(false)
             backoff = try {
                 guarded { pass(force) }
+                if (missing.wanted) fetches.trySend(Unit)
                 0
             } catch (error: CancellationException) {
                 throw error
@@ -134,13 +161,32 @@ class SyncEngine(
             throw error
         } catch (error: Exception) {
             unfinished = true
-            val phase = when (error) {
-                is RemoteStore.SignInRequired -> SyncStatus.Phase.SIGN_IN
-                is java.net.UnknownHostException, is java.net.SocketException, is java.net.SocketTimeoutException,
-                is javax.net.ssl.SSLException -> SyncStatus.Phase.OFFLINE
-                else -> SyncStatus.Phase.ERROR
-            }
-            _status.update { it.copy(phase = phase, message = error.message ?: error.javaClass.simpleName, done = 0, total = 0) }
+            report(error)
+            throw error
+        }
+    }
+
+    private fun report(error: Exception) {
+        val phase = when (error) {
+            is RemoteStore.SignInRequired -> SyncStatus.Phase.SIGN_IN
+            is java.net.UnknownHostException, is java.net.SocketException, is java.net.SocketTimeoutException,
+            is javax.net.ssl.SSLException -> SyncStatus.Phase.OFFLINE
+            else -> SyncStatus.Phase.ERROR
+        }
+        val message = if (isDiskFull(error, local.tempDir)) DISK_FULL else error.message ?: error.javaClass.simpleName
+        _status.update { it.copy(phase = phase, message = message, done = 0, total = 0) }
+    }
+
+    /** Brings the files that notes here name and this device lacks. Throws what stopped it. */
+    private suspend fun fetchMissing() {
+        try {
+            missing.fetch()
+            _status.update { it.copy(mediaProblem = "") }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (error is RemoteStore.SignInRequired) report(error)
+            _status.update { it.copy(mediaProblem = if (isDiskFull(error, local.tempDir)) DISK_FULL else "") }
             throw error
         }
     }
@@ -165,6 +211,9 @@ class SyncEngine(
                 unfinished = false
                 reconcile()
             } while (unfinished && ++rounds < MAX_ROUNDS)
+            if (tidying && canWrite) returnLostBlobs()
+            // A file here can turn out damaged long after it came.
+            if (tidying) missing.wanted = true
             tidying = false
         }
         _status.update {
@@ -189,8 +238,11 @@ class SyncEngine(
             } catch (error: RemoteStore.Missing) {
                 unfinished = true // someone replaced it while we were looking; look again
             } catch (error: Exception) {
-                // A damaged item costs only itself; a lost login or connection stops the pass.
-                if (error is CancellationException || error is IOException || error is RemoteStore.SignInRequired) throw error
+                // A damaged item costs only itself, and with a full disk the edits made here still go
+                // up; a lost login or connection stops the pass.
+                val costsOnlyItself = error !is CancellationException && error !is RemoteStore.SignInRequired &&
+                    (error !is IOException || isDiskFull(error, local.tempDir))
+                if (!costsOnlyItself) throw error
                 pass.problems += error
             }
             _status.update { it.copy(done = done.incrementAndGet()) }
@@ -316,9 +368,9 @@ class SyncEngine(
         val revision = read(pass, head)
         var doc = checkNotNull(revision.doc) { "Empty version ${head.rev}" }
         val base = Base(revision.rev, revision.ancestors, doc.hash())
-        if (doc is NoteDoc) doc = doc.copy(media = fetchBlobs(pass, doc.media))
         if (doc is FolderDoc && wouldLoop(doc)) doc = doc.copy(parentUid = null)
         if (!local.apply(doc, base, item?.stamp)) unfinished = true
+        else if (doc is NoteDoc && doc.media.isNotEmpty()) missing.wanted = true
     }
 
     /** Two devices can each put one of two folders into the other; neither may end up in itself. */
@@ -484,38 +536,31 @@ class SyncEngine(
 
     private fun filesNamed(name: String) = files.values.filter { it.name == name }
 
-    private suspend fun sendBlobs(pass: Pass, media: List<MediaRef>) = eachBlob(pass, media) { ref ->
-        val name = "$BLOB.${ref.sha256}"
-        if (filesNamed(name).isEmpty()) {
-            local.blob(ref)?.let { file -> remote.create(name, file).let { files[it.id] = it } }
-        }
-    }
+    private fun blobFile(sha256: String) = filesNamed("$BLOB.$sha256").minByOrNull { it.id }
 
-    /** Fetches what this device lacks. A picture that exists nowhere any more is left out. */
-    private suspend fun fetchBlobs(pass: Pass, media: List<MediaRef>): List<MediaRef> {
-        val absent = ConcurrentHashMap.newKeySet<String>()
-        eachBlob(pass, media) { ref ->
-            if (local.blob(ref) != null) return@eachBlob
-            val file = filesNamed("$BLOB.${ref.sha256}").minByOrNull { it.id }
-            if (file == null) { absent += ref.sha256; return@eachBlob }
-            val part = File(local.tempDir, "${ref.sha256}.${UUID.randomUUID()}.part")
-            try {
-                remote.read(file.id, part)
-                local.addBlob(ref, part)
-            } finally { part.delete() }
-        }
-        return media.filter { it.sha256 !in absent }
-    }
-
-    private suspend fun eachBlob(pass: Pass, media: List<MediaRef>, block: suspend (MediaRef) -> Unit) {
+    /**
+     * Puts the bytes up before the version that names them. A file this device is itself still
+     * waiting for is skipped, but the version keeps naming it: only the user takes a page away.
+     */
+    private suspend fun sendBlobs(pass: Pass, media: List<MediaRef>) {
         val gate = Semaphore(PARALLEL)
         coroutineScope {
-            val jobs: List<Deferred<Unit>> = media.distinctBy { it.sha256 }.map { ref ->
+            media.distinctBy { it.sha256 }.map { ref ->
                 // Two notes can share a picture; it travels once.
-                async { gate.withPermit { pass.uploads.getOrPut(ref.sha256) { Mutex() }.withLock { block(ref) } } }
-            }
-            jobs.awaitAll()
+                async { gate.withPermit { pass.uploads.getOrPut(ref.sha256) { Mutex() }.withLock { sendBlob(ref) } } }
+            }.awaitAll()
         }
+    }
+
+    private suspend fun sendBlob(ref: MediaRef) {
+        if (blobFile(ref.sha256) != null) return
+        local.blob(ref)?.let { file -> remote.create("$BLOB.${ref.sha256}", file).let { files[it.id] = it } }
+    }
+
+    /** A file that the account has lost comes back from any device that still has it. */
+    private suspend fun returnLostBlobs() {
+        val known = files.values.mapNotNullTo(HashSet()) { file -> file.name.removePrefix("$BLOB.").takeIf { it != file.name } }
+        (local.syncedBlobs() - known).forEach { sendBlob(MediaRef(it, extension = "", type = "")) }
     }
 
     // ---- the remote index and the device list ----------------------------------------------------
@@ -534,7 +579,12 @@ class SyncEngine(
         var changed = busyBehind
         busyBehind = false
         delta.removedIds.forEach { id -> files.remove(id)?.let { if (headOf(it) != null) changed = true } }
-        delta.changed.forEach { file -> if (files.put(file.id, file) != file && headOf(file) != null) changed = true }
+        delta.changed.forEach { file ->
+            if (files.put(file.id, file) == file) return@forEach
+            if (headOf(file) != null) changed = true
+            // A version can be seen before the pictures it names, which were there first.
+            if (file.name.startsWith("$BLOB.")) missing.wanted = true
+        }
         cursor = delta.cursor
         return changed
     }

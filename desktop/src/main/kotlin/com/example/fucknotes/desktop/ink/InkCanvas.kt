@@ -64,7 +64,7 @@ internal fun InkCanvas(desk: InkDesk, night: Boolean, modifier: Modifier = Modif
             clipRect {
                 withTransform({ scale(scale, scale, Offset.Zero); translate(-origin.x, -origin.y) }) {
                     paintPaper(state, view, scale, night)
-                    paintPictures(state, view, scale, night, desk::bitmap, ink::shownRect)
+                    paintPictures(state, view, scale, night, desk::bitmap, desk.awaited, ink::shownRect)
                 }
                 val room = if (state.notebook) camera.toScreen(state.bounds) else Rect(Offset.Zero, size)
                 clipRect(room.left, room.top, room.right, room.bottom) {

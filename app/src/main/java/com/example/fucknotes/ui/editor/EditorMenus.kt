@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import com.example.fucknotes.ui.common.AppMenu
 import com.example.fucknotes.ui.common.AppMenuItem
 import com.example.fucknotes.ui.common.AppMenuLabel
+import com.example.fucknotes.ui.components.SAVE_AS_PDF
 import com.example.fucknotes.ui.editor.ink.InkIcons
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.layout.width
@@ -78,7 +79,7 @@ fun EditorOverflowMenu(
     onAddImage: () -> Unit,
     onPageImages: (() -> Unit)?,
     onExport: () -> Unit,
-    onExportPdf: () -> Unit,
+    onSavePdf: () -> Unit,
     onShareText: () -> Unit,
     onDuplicate: () -> Unit,
     onSplit: () -> Unit = {},
@@ -123,8 +124,8 @@ fun EditorOverflowMenu(
         // PDF has its own row above the format picker: it is the one export a handwritten note
         // actually wants, and burying it behind a dialog made the common case the slowest one.
         AppMenuLabel("Note")
-        AppMenuItem("Export as PDF", Icons.Outlined.PictureAsPdf, onExportPdf)
-        AppMenuItem("Export as…", Icons.Outlined.UploadFile, onExport)
+        AppMenuItem(SAVE_AS_PDF, Icons.Outlined.PictureAsPdf, onSavePdf)
+        AppMenuItem("Export and share…", Icons.Outlined.UploadFile, onExport)
         AppMenuItem("Share as text", Icons.Outlined.Share, onShareText)
         AppMenuItem("Tags", Icons.AutoMirrored.Outlined.Label, onTags)
         AppMenuItem("Duplicate", InkIcons.Copy, onDuplicate)
@@ -165,14 +166,14 @@ internal fun ToolbarPositionDialog(
 
 /** Pick a format. The pages come out the way the note is set: black in dark mode, light otherwise. */
 @Composable
-fun ExportDialog(onDismiss: () -> Unit, onExport: (ExportFormat) -> Unit) {
+fun ExportDialog(onDismiss: () -> Unit, formats: List<ExportFormat>, onExport: (ExportFormat) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Export") },
         text = {
             ImmersiveDialogWindow()
             Column {
-                ExportFormat.entries.forEach { format ->
+                formats.forEach { format ->
                     Row(
                         Modifier
                             .fillMaxWidth()
