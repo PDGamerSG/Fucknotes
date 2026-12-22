@@ -21,9 +21,12 @@ import com.example.fucknotes.document.edit.locate
  * the caret; what it changes there is made a change of the document. That way composing Chinese,
  * dead keys, autocorrect, dictation and keyboards on glass all work as in any other field.
  *
- * The text starts with a line feed that is not in the document. Backspace at the start of a paragraph
- * deletes it, which is how a touch keyboard's Backspace there is noticed at all, and to a keyboard
- * deciding on capitals it looks like what it is: the start of a line.
+ * The text starts with something that is not in the paragraph, a line feed at first. Backspace at the
+ * start of a paragraph deletes the end of it, which is how a touch keyboard's Backspace there is
+ * noticed at all, and to a keyboard deciding on capitals it looks like what it is: the start of a line.
+ *
+ * What was typed before Enter stays in there as well. Handing a touch keyboard a new text makes it
+ * start over, and it swallows the keys pressed meanwhile, so that only happens when it must.
  */
 internal class TypingField(private val editing: Editing) {
     /** What the field shows. The keyboard's composition lives in here and nowhere else. */
@@ -33,6 +36,8 @@ internal class TypingField(private val editing: Editing) {
     /** What was selected before the field last let go of its own selection. */
     private var released: DocSelection? = null
     private var block: String? = null
+    /** What the field holds before the paragraph. */
+    private var before = LEAD
 
     /**
      * What the platform still has in its own copy of the field while a new [value] has not reached
@@ -56,11 +61,12 @@ internal class TypingField(private val editing: Editing) {
     private fun expected(): TextFieldValue {
         if (across) return TextFieldValue(LEAD + " ", TextRange(1, 2))
         val selection = editing.state.selection
-        return TextFieldValue(LEAD + paragraph!!.text, TextRange(selection.anchor.offset + 1, selection.focus.offset + 1))
+        return TextFieldValue(before + paragraph!!.text, TextRange(selection.anchor.offset + before.length, selection.focus.offset + before.length))
     }
 
     /** Brings the field up to date after the document changed some other way. */
     fun follow() {
+        if (editing.state.caret.block != block || across) before = LEAD
         val wanted = expected()
         if (editing.state.caret.block != block || wanted.text != value.text || wanted.selection != value.selection) {
             if (behind == null) behind = value
@@ -94,7 +100,7 @@ internal class TypingField(private val editing: Editing) {
             // The keyboard moved the cursor, as by a swipe over its space bar.
             if (next.selection != old.selection && !across) {
                 val length = paragraph?.text?.length ?: 0
-                fun place(at: Int) = DocPosition(editing.state.caret.block, (at - 1).coerceIn(0, length))
+                fun place(at: Int) = DocPosition(editing.state.caret.block, (at - before.length).coerceIn(0, length))
                 editing.select(DocSelection(place(next.selection.start), place(next.selection.end)))
                 follow()
             }
@@ -106,12 +112,14 @@ internal class TypingField(private val editing: Editing) {
         var head = 0
         val most = minOf(old.text.length, next.text.length) - tail
         while (head < most && old.text[head] == next.text[head]) head++
-        apply(old, late, head, old.text.length - tail, next.text.substring(head, next.text.length - tail))
-        // Kept as the keyboard has it whenever it is right, so that composing goes on.
-        val wanted = expected()
+        apply(old, head, old.text.length - tail, next.text.substring(head, next.text.length - tail))
         block = editing.state.caret.block
-        val right = wanted.text == next.text && wanted.selection == next.selection
-        value = if (right) next else wanted
+        // Kept as the keyboard has it whenever the paragraph is right, so that composing goes on.
+        val lead = if (across) 0 else next.text.length - paragraph!!.text.length
+        val right = lead in 1..MOST_BEFORE && next.text.endsWith(paragraph!!.text) &&
+            editing.state.selection.collapsed && next.selection == TextRange(lead + editing.state.caret.offset)
+        before = if (right) next.text.take(lead) else LEAD
+        value = if (right) next else expected()
         behind = if (right) null else next
     }
 
@@ -121,30 +129,45 @@ internal class TypingField(private val editing: Editing) {
         return n
     }
 
-    private fun apply(old: TextFieldValue, late: Boolean, start: Int, end: Int, inserted: String) {
+    /** Makes [inserted] of what is from [start] to [end] in [old]. The distance to the caret tells where that is in the paragraph. */
+    private fun apply(old: TextFieldValue, start: Int, end: Int, inserted: String) {
         if (across) {
             if (inserted.isEmpty()) editing.erase(forward = false) else write(inserted)
             return
         }
-        val text = paragraph!!.text
-        // Before the field is told about the last change, only the distance to the caret holds.
-        val shift = if (!late && old.text.length == text.length + 1 && old.text.regionMatches(1, text, 0, text.length)) -1 else editing.state.caret.offset - old.selection.end
-        val from = (start + shift).coerceIn(0, text.length)
-        val to = (end + shift).coerceIn(from, text.length)
-        if (start == 0 && end > 0) {
-            if (to > from) editing.commit(editing.state.deleteRange(DocPosition(editing.state.caret.block, from), DocPosition(editing.state.caret.block, to)))
-            if (inserted.isEmpty()) { if (end == 1) { editing.select(DocSelection(DocPosition(editing.state.caret.block, 0))); editing.erase(forward = false) } } else write(inserted.removePrefix(LEAD))
+        val caret = editing.state.caret
+        val length = paragraph!!.text.length
+        val shift = caret.offset - old.selection.end
+        val from = (start + shift).coerceIn(0, length)
+        val to = (end + shift).coerceIn(from, length)
+        val range = DocSelection(DocPosition(caret.block, from), DocPosition(caret.block, to))
+        // A keyboard may correct a word further back than the paragraph; that word has been settled.
+        if (end + shift < 0) return
+        val further = -(start + shift)
+        if (further > 0) {
+            if (to > 0) editing.commit(editing.state.deleteRange(range.anchor, range.focus))
+            editing.select(DocSelection(range.anchor))
+            val same = isBefore(caret.block, old.text.substring(start, start + further))
+            repeat(if (same) further else if (inserted.isEmpty()) 1 else 0) { editing.erase(forward = false) }
+            write(inserted)
             return
         }
-        if (late && inserted.isEmpty() && to == from) { editing.erase(forward = false); return }
         if (to > from) {
-            val range = DocSelection(DocPosition(editing.state.caret.block, from), DocPosition(editing.state.caret.block, to))
             if (inserted.isEmpty()) { editing.commit(editing.state.copy(selection = range).deleteSelection(), if (editing.state.selection.collapsed) EditKind.ERASING else EditKind.OTHER); return }
             if (range != editing.state.selection) editing.commit(editing.state.copy(selection = range).insertText(inserted), EditKind.TYPING) else write(inserted)
             return
         }
-        if (editing.state.caret.offset != from) editing.select(DocSelection(DocPosition(editing.state.caret.block, from)))
+        if (caret.offset != from) editing.select(DocSelection(range.anchor))
         write(inserted)
+    }
+
+    /** Whether the document has these [words] before [block], and not only the field: an autoformat may have taken them away. */
+    private fun isBefore(block: String, words: String): Boolean {
+        val blocks = editing.state.document.blocks
+        var at = blocks.indexOfFirst { it.id == block }
+        var found = ""
+        while (found.length < words.length) found = ((blocks.getOrNull(--at) as? Paragraph)?.text ?: return false) + "\n" + found
+        return found.endsWith(words)
     }
 
     private fun write(text: String) {
@@ -154,5 +177,9 @@ internal class TypingField(private val editing: Editing) {
         }
     }
 
-    private companion object { const val LEAD = "\n" }
+    private companion object {
+        const val LEAD = "\n"
+        /** All of the field is shaped again at each key, so it does not grow for ever. */
+        const val MOST_BEFORE = 4_000
+    }
 }
