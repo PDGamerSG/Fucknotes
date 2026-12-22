@@ -87,6 +87,19 @@ class DocumentFilesTest {
         Unit
     }
 
+    @Test fun wordsInThePdfCanBeFoundLetterByLetter() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 35)
+        // Letters that many fonts join into one shape, for which a PDF file has no letters.
+        val words = "Written fifty offices"
+        notes += ServiceLocator.documents(context).create(null, "Letters", RichDocument(blocks = listOf(Paragraph(text = words))))
+        val file = exporter.export(repo.getNote(notes.last())!!, ExportFormat.PDF)
+        PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            pdf.openPage(0).use { page -> assertEquals(words, page.textContents.joinToString(" ") { it.text }.trim()) }
+        }
+        file.delete()
+        Unit
+    }
+
     @Test fun plainTextAndTheFirstPageAreExportedToo() = runBlocking {
         val id = sample()
         val text = exporter.export(repo.getNote(id)!!, ExportFormat.TEXT)

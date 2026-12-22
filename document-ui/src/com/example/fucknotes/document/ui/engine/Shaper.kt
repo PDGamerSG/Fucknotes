@@ -21,6 +21,11 @@ import java.util.concurrent.ConcurrentHashMap
  * that rounding to whole pixels, which Android does, stays below a tenth of a point.
  */
 internal const val UNITS = 8f
+/**
+ * No joined "tt" or "fi", as Word has it unless told otherwise. A PDF file made by Android does not know
+ * which letters such a joined shape stands for, so searching and copying would miss them.
+ */
+internal const val SEPARATE_LETTERS = "\"liga\" 0, \"clig\" 0"
 internal val shapingDensity = Density(UNITS, 1f)
 
 /** A few words on one line, for markers, numbers and equations. Measured in points. */
@@ -62,7 +67,7 @@ internal class Shaper(val resolver: FontFamily.Resolver, private val fonts: Docu
     fun shapeWords(text: String, format: CharFormat, size: Float, color: Int): TextParagraph {
         val style = TextStyle(color = Color(color), fontSize = size.sp, fontFamily = family(format.font ?: BuiltInStyles.DEFAULT_FONT),
             fontWeight = if (format.bold == true) FontWeight.Bold else FontWeight.Normal, fontStyle = if (format.italic == true) FontStyle.Italic else FontStyle.Normal,
-            letterSpacing = (format.letterSpacing ?: 0f).sp, textMotion = TextMotion.Animated)
+            letterSpacing = (format.letterSpacing ?: 0f).sp, fontFeatureSettings = SEPARATE_LETTERS, textMotion = TextMotion.Animated)
         // Wide enough never to break, and no wider than shaping can take.
         return TextParagraph(text = text, style = style, constraints = Constraints(maxWidth = MAX_WIDTH), density = shapingDensity,
             fontFamilyResolver = resolver, maxLines = 1)
