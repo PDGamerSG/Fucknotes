@@ -42,6 +42,8 @@ public final class Driver {
                 case "fling": swipe(n[1], n[2], n[3], n[4], n[5], MotionEvent.TOOL_TYPE_FINGER); break;
                 // x:y:dy:ms:times, down and back up without lifting.
                 case "drag": drag(n[1], n[2], n[3], n[4], (int) n[5]); break;
+                // x:y:dy:ms, two fingers side by side, let go while moving: a finger alone may draw.
+                case "pan": pan(n[1], n[2], n[3], n[4]); break;
                 // x:y:from:to:ms:times, distance between the fingers.
                 case "pinch": pinch(n[1], n[2], n[3], n[4], n[5], (int) n[6]); break;
                 // x:y:width:strokes, handwriting along a line.
@@ -136,6 +138,24 @@ public final class Driver {
         int lift = MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
         motion(down, up, lift, finger, 0.5f, x - from / 2, y, x + from / 2, y);
         motion(down, up, MotionEvent.ACTION_UP, finger, 0f, x - from / 2, y);
+    }
+
+    private static void pan(float x, float y, float dy, float ms) throws Exception {
+        int finger = MotionEvent.TOOL_TYPE_FINGER;
+        float gap = 120;
+        long down = SystemClock.uptimeMillis();
+        int second = 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+        motion(down, down, MotionEvent.ACTION_DOWN, finger, 0.5f, x - gap, y);
+        motion(down, down, MotionEvent.ACTION_POINTER_DOWN | second, finger, 0.5f, x - gap, y, x + gap, y);
+        for (long t = 8; t < ms; t += 8) {
+            until(down + t);
+            float at = y + dy * t / ms;
+            motion(down, down + t, MotionEvent.ACTION_MOVE, finger, 0.5f, x - gap, at, x + gap, at);
+        }
+        until(down + (long) ms);
+        long up = SystemClock.uptimeMillis();
+        motion(down, up, MotionEvent.ACTION_POINTER_UP | second, finger, 0.5f, x - gap, y + dy, x + gap, y + dy);
+        motion(down, up, MotionEvent.ACTION_UP, finger, 0f, x - gap, y + dy);
     }
 
     /** Loops about as big, as fast and as far apart as someone taking notes. */

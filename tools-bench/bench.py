@@ -307,8 +307,10 @@ class Bench:
         self.ready(self.open_at(title), 3)
         x, low, high = self.w // 2, int(self.h * .8), int(self.h * .3)
         key = title.replace("Bench ", "")
-        self.moving(f"page.{key}.fling", *[f"fling:{x}:{low}:{x}:{high}:140", "wait:450"] * 4, *[f"fling:{x}:{high}:{x}:{low}:140", "wait:450"] * 4)
-        self.moving(f"page.{key}.drag", f"drag:{x}:{low}:{high - low}:1600:2")
+        up, down = high - low, low - high
+        # Two fingers, because with the app's usual setting one finger writes.
+        self.moving(f"page.{key}.fling", *[f"pan:{x}:{low}:{up}:140", "wait:450"] * 4, *[f"pan:{x}:{high}:{down}:140", "wait:450"] * 4)
+        self.moving(f"page.{key}.drag", *[f"pan:{x}:{low}:{up}:1200", f"pan:{x}:{high}:{down}:1200"] * 2)
         self.moving(f"page.{key}.pinch", f"pinch:{x}:{self.h // 2}:420:1100:1400:3")
 
     def pen(self, title):
@@ -529,7 +531,7 @@ def main():
             b.opening("Bench document")
         if "shelf" in want: b.scrolling()
         if "page" in want: b.page("Bench 5k"); b.page("Bench 25k")
-        if "tabs" in want: b.tabs("Bench 1k", "Bench 5k")
+        if "tabs" in want: b.tabs("Bench 5k", "Bench 25k")
         if "search" in want: b.search()
         if "memory" in want: b.memory("Bench 25k")
         if "type" in want: b.typing("Bench text"); b.typing("Bench short text"); b.typing("Bench document")
