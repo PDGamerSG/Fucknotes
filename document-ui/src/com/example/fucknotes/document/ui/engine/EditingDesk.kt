@@ -65,6 +65,8 @@ internal fun EditingDesk(editing: Editing, modifier: Modifier, night: Boolean) {
     val shortcuts = remember(editing) { Shortcuts(editing) }
     var focused by remember { mutableStateOf(false) }
 
+    // Paste was offered at the caret; whoever types instead does not want it.
+    LaunchedEffect(editing) { snapshotFlow { editing.document }.collect { if (editing.state.selection.collapsed) pointer.bar = false } }
     LaunchedEffect(editing, editing.focusWanted) { if (editing.focusWanted > 0) runCatching { focus.requestFocus() } }
 
     Box(modifier.clipToBounds().background(Color(if (night) NightPage.DESK else DayPage.DESK))
