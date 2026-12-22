@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -385,9 +386,14 @@ internal fun FrameWindowScope.App(app: AppState, window: WindowState) {
     val bytes by produceState<Long?>(null, open, arriving.isEmpty(), notes) { value = open.session.store.bytesUsed() }
     val sync = SyncState(open.session.account.takeIf { open.session.engine != null }, app.engineFailure ?: status, pending, arriving,
         offlineLine(notes, arriving, bytes, levelWithAccount = status.lastSyncAt > 0, if (mac) "Mac" else "computer"))
+    val scope = rememberCoroutineScope()
+    // The strip covers the title bar, so the double-click the system would answer there ends up here.
+    val enlarge: () -> Unit = remember(window) { { scope.launch { window.doubleClicked(withContext(Dispatchers.IO) { titleBarAction() }) } } }
     val chrome = remember(window.placement) {
         Chrome(if (mac && window.placement != WindowPlacement.Fullscreen) 70.dp else 0.dp, menu = !mac,
-            drag = { modifier, content -> if (mac) WindowDraggableArea(modifier) { content() } else Box(modifier) { content() } })
+            drag = { modifier, content ->
+                if (mac) WindowDraggableArea(modifier.onFreeDoubleClick(enlarge)) { content() } else Box(modifier) { content() }
+            })
     }
     // The window shows its first picture before Swing builds the menu bar, which takes about as long again.
     val drawn by produceState(false) { repeat(2) { withFrameNanos { } }; value = true }

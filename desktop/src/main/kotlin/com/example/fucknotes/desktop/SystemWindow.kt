@@ -53,7 +53,7 @@ internal fun systemWantsLessMotion(): Boolean = runCatching {
     }
 }.getOrDefault(false)
 
-private fun output(vararg command: String): String {
+internal fun output(vararg command: String): String {
     val process = ProcessBuilder(*command).redirectErrorStream(true).start()
     if (!process.waitFor(3, TimeUnit.SECONDS)) { process.destroyForcibly(); return "" }
     return process.inputStream.bufferedReader().readText().trim()
