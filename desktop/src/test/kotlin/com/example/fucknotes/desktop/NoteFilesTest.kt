@@ -7,6 +7,16 @@ import com.example.fucknotes.desktop.files.readDocument
 import com.example.fucknotes.desktop.library.Library
 import com.example.fucknotes.desktop.library.NoteDraft
 import com.example.fucknotes.desktop.ui.ExportFormat
+import com.example.fucknotes.document.CharFormat
+import com.example.fucknotes.document.DocumentCodec
+import com.example.fucknotes.document.ImageBlock
+import com.example.fucknotes.document.Paragraph
+import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.Span
+import com.example.fucknotes.document.TableBlock
+import com.example.fucknotes.document.plainText
+import com.example.fucknotes.document.ui.fonts.BundledFonts
+import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
 import com.example.fucknotes.sync.sha256
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +109,51 @@ class NoteFilesTest {
         val names = Files.list(folder).use { all -> all.map { it.fileName.toString() }.sorted().toList() }
         assertEquals(listOf("tides 2 (1).png", "tides 2.png", "tides.png"), names)
         assertEquals(1785, ImageIO.read(folder.resolve("tides.png").toFile()).width)
+    }
+
+    @Test
+    fun aDocumentGoesOutInEveryFormatAndComesBackWithItsWordsTableAndPicture() = runBlocking {
+        val sea = library.store.addMedia(coastPicture())
+        val report = sampleReport().let { it.copy(blocks = it.blocks + ImageBlock(sha256 = sea, extension = "png", width = 320f, height = 200f)) }
+        val picture = MediaRef(sea, "png", "IMAGE")
+        val made = library.create(NoteDraft("DOCUMENT", "Report", body = report.plainText(), documentJson = DocumentCodec.encode(report), media = listOf(picture)))
+        val note = checkNotNull(library.read(made))
+        val folder = temp.newFolder().toPath()
+
+        val pdf = folder.resolve("Report.pdf")
+        files.write(note, ExportFormat.PDF, pdf)
+        Loader.loadPDF(pdf.toFile()).use { read ->
+            fun plain(text: String) = text.replace(Regex("\\s+"), "")
+            val words = plain(PDFTextStripper().getText(read))
+            for (block in report.blocks.filterIsInstance<Paragraph>()) assertTrue("“${block.text}” can be found and copied in the PDF", plain(block.text) in words)
+            assertTrue(read.pages.any { page -> page.resources.xObjectNames.any { page.resources.isImageXObject(it) } })
+        }
+
+        for (format in listOf(ExportFormat.DOCX, ExportFormat.HTML, ExportFormat.MARKDOWN)) {
+            val path = folder.resolve("Report.${format.extension}")
+            files.write(note, format, path)
+            val back = checkNotNull(library.read(files.import(listOf(path), null, emptyList()) {}.notes.single()))
+            val document = DocumentCodec.decode(back.documentJson)
+            val table = document.blocks.filterIsInstance<TableBlock>().single()
+            assertEquals("$format", report.blocks.filterIsInstance<Paragraph>().map { it.text }.filter { it.isNotBlank() }, document.blocks.filterIsInstance<Paragraph>().map { it.text }.filter { it.isNotBlank() })
+            assertEquals("$format", report.blocks.filterIsInstance<TableBlock>().single().rows.size, table.rows.size)
+            assertEquals("$format", listOf(sea), back.media.map { it.sha256 })
+        }
+    }
+
+    @Test
+    fun everyLetterOfEveryFontCanBeFoundInThePdf() = runBlocking {
+        // Pairs that many fonts draw as one shape.
+        val words = "Fifty jetty officers often fled the affluent tide, waffles aflame, at fjord 1/2 --> free offline"
+        val document = RichDocument(blocks = BundledFonts.bundled.filter { "Devanagari" !in it.name && "Math" !in it.name }.flatMap { family ->
+            listOf(CharFormat(font = family.name, size = 12f), CharFormat(font = family.name, size = 12f, bold = true, italic = true)).map { Paragraph(text = "${family.name}: $words", spans = listOf(Span(0, family.name.length + 2 + words.length, it))) }
+        })
+        val pdf = temp.newFolder().toPath().resolve("Fonts.pdf")
+        files.write(NoteDoc("f", title = "Fonts", type = "DOCUMENT", documentJson = DocumentCodec.encode(document)), ExportFormat.PDF, pdf)
+        fun plain(text: String) = text.replace(Regex("\\s+"), "").lowercase()
+        val found = Loader.loadPDF(pdf.toFile()).use { plain(PDFTextStripper().getText(it)) }
+        val lost = document.blocks.map { (it as Paragraph).text }.filter { plain(it) !in found }
+        assertEquals(emptyList<String>(), lost.distinct())
     }
 
     @Test
