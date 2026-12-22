@@ -231,7 +231,7 @@ internal fun syncLine(sync: SyncState): SyncLine {
         SyncStatus.Phase.SIGN_IN -> SyncLine("Sign in again", "Sync has stopped until you do", Glyph.ALERT, Tone.BAD, reconnect = true)
         SyncStatus.Phase.ERROR -> SyncLine(name, status.message.ifBlank { "Sync did not work. It will try again" }, Glyph.ALERT, Tone.BAD)
         SyncStatus.Phase.IDLE -> when {
-            status.mediaProblem.isNotEmpty() -> SyncLine(name, status.mediaProblem, Glyph.ALERT, Tone.BAD)
+            status.mediaProblem.isNotEmpty() -> SyncLine(name, "No room left on this computer", Glyph.ALERT, Tone.BAD)
             sync.pending > 0 -> SyncLine(name, "$waiting to sync", Glyph.CLOUD, Tone.QUIET)
             status.lastSyncAt > 0 && sync.arriving.isNotEmpty() ->
                 SyncLine(name, "Downloading ${sync.arriving.sumOf { it.here }} of ${sync.arriving.sumOf { it.total }}", Glyph.SYNC, Tone.BUSY)
