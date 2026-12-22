@@ -58,6 +58,13 @@ class LayoutTest {
         }
     }
 
+    @Test fun boldWordsDoNotChangeTheLineHeightOfLargeText() {
+        val large = CharFormat(size = 24f)
+        fun height(vararg spans: Span) = (pages(RichDocument(blocks = listOf(prose("p", 3).copy(spans = spans.toList())))).pages[0].items.single() as PlacedText).layout.let { it.tops[1] - it.tops[0] }
+        val length = prose("p", 3).text.length
+        assertEquals(height(Span(0, length, large)), height(Span(0, 5, large), Span(5, 20, large.copy(bold = true)), Span(20, length, large)), 0.01f)
+    }
+
     @Test fun aHeadingStaysWithItsText() {
         // Every length of the text before it puts the heading at another height, the bottom among them.
         for (n in 30..42) {

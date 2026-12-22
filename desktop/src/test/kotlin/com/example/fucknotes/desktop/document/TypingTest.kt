@@ -153,6 +153,32 @@ class TypingTest {
         assertEquals(listOf("one", "t!wo"), texts)
     }
 
+    @Test fun enterLeavesTheKeyboardItsText() = desk(words("")) {
+        val field = TypingField(editing)
+        field.follow(); field.shown()
+        // A field that gets another text than the keyboard has makes a touch keyboard start over and lose keys.
+        fun keeps(text: String) { field.changed(TextFieldValue(text, TextRange(text.length))); field.follow(); assertEquals(text, field.value.text) }
+        keeps("\nAbc"); keeps("\nAbc\n"); keeps("\nAbc\n-"); keeps("\nAbc\n- "); keeps("\nAbc\n- one"); keeps("\nAbc\n- one\n")
+        assertEquals(listOf("Abc", "one", ""), texts)
+        assertEquals(listOf(null, ListKind.BULLET, ListKind.BULLET), document.blocks.map { (it as Paragraph).format.list?.kind })
+        // Backspace in an empty item ends the list first, and only then goes back up.
+        keeps("\nAbc\n- one")
+        assertNull((document.blocks[2] as Paragraph).format.list)
+        field.changed(TextFieldValue("\nAbc\n- on", TextRange(9)))
+        assertEquals(listOf("Abc", "one"), texts)
+        assertEquals(DocPosition(document.blocks[1].id, 3), caret)
+    }
+
+    @Test fun aKeyboardDeletesWordsAcrossALineEnd() = desk(words("")) {
+        val field = TypingField(editing)
+        field.follow(); field.shown()
+        fun key(text: String) { field.changed(TextFieldValue(text, TextRange(text.length))); field.follow(); field.shown() }
+        key("\none two"); key("\none two\n"); key("\none two\nx"); key("\none ")
+        assertEquals(listOf("one "), texts)
+        key("\none more")
+        assertEquals(listOf("one more"), texts)
+    }
+
     @Test fun backspaceInAnEmptyDocumentLeavesTheFieldReady() = desk(words("")) {
         press(Key.Backspace)
         type("x")
