@@ -43,7 +43,7 @@ import kotlin.concurrent.thread
 
 @OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
-    val root = if (rehearsing) Files.createTempDirectory("fucknotes") else dataDirectory()
+    val root = dataDirectory()
     val files = args.map { Path.of(it).toAbsolutePath() }.filter(Files::isRegularFile)
     val instance = SingleInstance.claim(root, files) ?: return
     warmUp()

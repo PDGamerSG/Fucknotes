@@ -36,6 +36,7 @@ internal val platform = System.getProperty("os.name").lowercase().let {
 }
 
 internal fun dataDirectory(): Path {
+    if (rehearsing) return rehearsalData
     System.getenv("FUCKNOTES_DATA_DIR")?.takeIf { it.isNotBlank() }?.let { return Path.of(it).toAbsolutePath() }
     val home = Path.of(System.getProperty("user.home"))
     return when (platform) {

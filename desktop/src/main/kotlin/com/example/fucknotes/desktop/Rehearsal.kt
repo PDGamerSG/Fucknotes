@@ -5,6 +5,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -13,6 +15,9 @@ import kotlin.time.Duration.Companion.seconds
  * run used, already read and checked, and every later start takes them from there.
  */
 internal val rehearsing = System.getProperty("compose.aot.training-run") == "true"
+
+/** Everything that run writes goes here: it happens on a computer where someone may use the app. */
+internal val rehearsalData: Path by lazy { Files.createTempDirectory("fucknotes") }
 
 /** Shows what people open first, in a library that is thrown away. */
 internal suspend fun rehearse(app: AppState) {
