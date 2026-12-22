@@ -21,6 +21,7 @@ import org.jetbrains.skiko.SkiaLayer
 import java.awt.Component
 import java.awt.Container
 import java.awt.EventQueue
+import java.awt.FileDialog
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
@@ -70,6 +71,7 @@ fun main(args: Array<String>) {
             println("window up after ${(System.nanoTime() - began) / 1_000_000} ms, $work ms of work")
             when (args[0]) {
                 "write" -> keepingClipboard { run.write(root) }
+                "keys" -> keepingClipboard { run.keys(root) }
                 "again" -> run.again(root)
                 "typing" -> keepingClipboard { run.typing(root) }
                 "other" -> run.other(root)
@@ -355,6 +357,57 @@ private class WindowRun(private val output: Path) {
         }
         menu("File", "New checklist"); overtake(root, "") { rowsOf(it.checklistJson).joinToString("|") { row -> row.text } }
         menu("File", "New document"); overtake(root, "")
+    }
+
+    /** Every shortcut acts once, and where the caret is: the menu bar, the window and the editors all know them. */
+    fun keys(root: Path) {
+        // On a Mac the shortcuts live in the menu bar, which comes a moment after the window.
+        if (platform == "macos") await("the menu bar") { window.jMenuBar?.takeIf { it.menuCount > 0 } }
+        fun command(letter: Char) { key(KeyEvent.getExtendedKeyCodeForChar(letter.code), command = true); Thread.sleep(700) }
+        fun newest() = saved(root).maxByOrNull { it.createdAt }?.body
+        command('n')
+        Thread.sleep(4_000)
+        check("Command N makes one document", saved(root).map { it.type } == listOf("DOCUMENT"))
+        type("teas and ")
+        command('b')
+        type("bread")
+        command('b')
+        Thread.sleep(1_500)
+        check("letters and Command B reach the document", newest() == "teas and bread" && (document(root).blocks.first() as Paragraph).spans.any { it.format.bold == true })
+        for (key in "acvv") command(key)
+        Thread.sleep(1_500)
+        check("Command A, C and V act once in a document: ${newest()}", newest() == "teas and breadteas and bread")
+        command('z')
+        Thread.sleep(1_500)
+        check("Command Z takes one step back in a document: ${newest()}", newest() == "teas and bread")
+        command('f')
+        type("tea")
+        picture("keys-find")
+        check("Command F finds in the document", newest() == "teas and bread")
+        menu("File", "New text note")
+        type("teas")
+        for (key in "acvv") command(key)
+        Thread.sleep(1_500)
+        check("Command A, C and V act once in a text note: ${newest()}", newest() == "teasteas")
+        command('z')
+        Thread.sleep(1_500)
+        check("Command Z takes one step back in a text note: ${newest()}", newest() == "teas")
+        command('f')
+        type("bread")
+        Thread.sleep(1_000)
+        picture("keys-search")
+        check("Command F outside a document searches the notes", newest() == "teas")
+        key(KeyEvent.VK_ESCAPE)
+        // The system's own dialog holds the window until it is answered, so nobody can wait for the menu.
+        thread(isDaemon = true) { menu("File", "Import…") }
+        val dialog = await("the system's dialog", 60) { Window.getWindows().filterIsInstance<FileDialog>().firstOrNull { it.isShowing } }
+        Thread.sleep(2_000)
+        dialog.isVisible = false
+        await("the end of the dialog", 60) { Unit.takeIf { !dialog.isDisplayable } }
+        menu("File", "New text note")
+        type("still here")
+        Thread.sleep(1_500)
+        check("the window goes on after the dialog", newest() == "still here")
     }
 
     fun again(root: Path) {

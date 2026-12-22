@@ -83,7 +83,8 @@ compose.desktop {
             proguard { isEnabled.set(false) }
             // The app runs once while it is packaged, and Java keeps the classes a start needs ready to
             // use. That run needs a screen, which the machine that builds for Linux does not have.
-            if (!System.getProperty("os.name").startsWith("Linux")) aot { mode = AotMode.AppCdsPrebuild }
+            // -PclassArchive=false leaves it out: the app then only starts slower.
+            if (!System.getProperty("os.name").startsWith("Linux") && providers.gradleProperty("classArchive").orNull != "false") aot { mode = AotMode.AppCdsPrebuild }
         }
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
@@ -102,6 +103,21 @@ compose.desktop {
             windows { iconFile.set(project.file("icons/fucknotes.ico")) }
             linux { iconFile.set(project.file("icons/fucknotes.png")) }
         }
+    }
+}
+
+// The class archive is put into the app after the app was signed, and macOS calls an app whose seal does
+// not fit damaged. So it is sealed again, with the same rights.
+if (System.getProperty("os.name").startsWith("Mac")) tasks.matching { it.name == "createReleaseAotArchive" }.configureEach {
+    val bundle = layout.buildDirectory.dir("compose/binaries/main-release/app/Fucknotes.app").map { it.asFile.path }
+    doLast {
+        fun codesign(vararg words: String) {
+            val run = ProcessBuilder("codesign", *words, bundle.get()).redirectErrorStream(true).start()
+            val said = run.inputStream.bufferedReader().readText()
+            check(run.waitFor() == 0) { said }
+        }
+        codesign("--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags,runtime")
+        codesign("--verify", "--strict")
     }
 }
 
@@ -124,7 +140,7 @@ tasks.register<JavaExec>("libraryBench") {
 
 tasks.register<JavaExec>("windowRun") {
     group = "verification"
-    description = "Work in the real window and look at what it saved: -Pphase=write, again or other"
+    description = "Work in the real window and look at what it saved: -Pphase=write, again, other, typing or keys"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "com.example.fucknotes.desktop.run.WindowRunKt"
     if (System.getProperty("os.name").startsWith("Mac")) jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
