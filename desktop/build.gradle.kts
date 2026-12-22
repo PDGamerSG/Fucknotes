@@ -162,3 +162,6 @@ tasks.register<JavaExec>("documentDemo") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "com.example.fucknotes.desktop.document.DemoKt"
 }
+
+// Tests that forget to name a data folder must not reach the owner's own.
+tasks.test { environment("FUCKNOTES_DATA_DIR", temporaryDir.resolve("data").absolutePath) }
