@@ -3,8 +3,14 @@ name: Desktop packages
 on:
   workflow_dispatch:
   push:
+    branches:
+      - feat/device-sync
     tags:
       - '*'
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   package:
