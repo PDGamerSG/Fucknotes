@@ -60,6 +60,8 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
     var dragging by mutableStateOf<Dragging?>(null)
         private set
     val touch: Boolean get() = editing.touch
+    /** The page has the keyboard, so caret and handles are to be seen. */
+    var focused by mutableStateOf(false)
     /** The bar over the selection, after a finger selected something or tapped the caret. */
     var bar by mutableStateOf(false)
     /** Where the right button was pressed. */
@@ -89,7 +91,11 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
                     PointerEventType.Press -> if (!change.isConsumed) {
                         fling?.cancel()
                         // A finger may only want to scroll, for which no keyboard needs to come up; so it asks later.
-                        if (change.type == PointerType.Mouse) { editing.touch = false; bar = false; editing.focusPage(); mouse(event) } else { editing.touch = true; finger(change, slop, held) }
+                        if (change.type == PointerType.Mouse) { editing.touch = false; bar = false; editing.focusPage(); mouse(event) } else {
+                            val handles = editing.touch && focused
+                            editing.touch = true
+                            finger(change, slop, held, handles)
+                        }
                     }
                     PointerEventType.Move, PointerEventType.Enter -> if (change.type == PointerType.Mouse && !change.pressed) hovered(change.position)
                     PointerEventType.Exit -> { hover = null; hoverGrip = null; overPage = false }
@@ -323,11 +329,11 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
 
     // ---- finger and pen ----------------------------------------------------
 
-    private suspend fun AwaitPointerEventScope.finger(down: PointerInputChange, slop: Float, held: Long) {
+    private suspend fun AwaitPointerEventScope.finger(down: PointerInputChange, slop: Float, held: Long, handles: Boolean) {
         val start = down.position
         val frame = editing.pictureFrame()
         if (frame != null && !editing.readOnly) frame.gripAt(start, 22f * view.density)?.let { down.consume(); return pull(frame, it, free = false) }
-        handleAt(start)?.let { down.consume(); return dragHandle(it, start) }
+        if (handles) handleAt(start)?.let { down.consume(); return dragHandle(it, start, slop) }
         val tracker = VelocityTracker().also { it.addPosition(down.uptimeMillis, start) }
         val deadline = down.uptimeMillis + held
         var last = start
@@ -439,7 +445,7 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
     enum class Handle { CARET, ANCHOR, FOCUS }
 
     fun handlePlaces(): Map<Handle, Offset> {
-        if (!touch || editing.selectedImage != null) return emptyMap()
+        if (!touch || !focused || editing.selectedImage != null) return emptyMap()
         val shown = editing.geometry ?: return emptyMap()
         fun foot(position: DocPosition) = shown.caret(position, editing.marginPage)?.let { view.toScreen(it.page, it.x, it.bottom) }
         val selection = editing.state.selection
@@ -452,16 +458,26 @@ internal class PointerWork(private val editing: Editing, private val scope: Coro
         return handlePlaces().map { (handle, at) -> handle to (at + Offset(0f, HANDLE * view.density) - point).getDistance() }.filter { it.second < reach }.minByOrNull { it.second }?.first
     }
 
-    private suspend fun AwaitPointerEventScope.dragHandle(handle: Handle, start: Offset) {
+    private suspend fun AwaitPointerEventScope.dragHandle(handle: Handle, start: Offset, slop: Float) {
         // The finger is under the line it means, by as much as it was when it took the handle.
         val lift = (handlePlaces()[handle] ?: return) - start - Offset(0f, 6f * view.density)
         val area = editing.area
         val still = if (handle == Handle.ANCHOR) editing.state.selection.focus else editing.state.selection.anchor
+        val before = bar
         bar = false
-        follow { change, _ ->
+        var dragged = false
+        val end = follow { change, _ ->
+            if (!dragged && (change.position - start).getDistance() <= slop) return@follow
+            dragged = true
             val target = targetAt(change.position + lift, area) as? Target.Text ?: return@follow
             val next = if (handle == Handle.CARET) DocSelection(target.position) else if (target.position == still) return@follow else DocSelection(still, target.position)
             if (next != editing.state.selection) editing.select(next, reveal = false)
+        }
+        if (!dragged) {
+            // A handle hangs over the line below, where a tap may mean the words. On the drop itself it asks for the bar.
+            val drop = handlePlaces()[handle]?.plus(Offset(0f, HANDLE * view.density))
+            if (drop == null || (drop - start).getDistance() > HANDLE * view.density) { if (end != null) tapped(start, end.uptimeMillis); return }
+            if (handle == Handle.CARET) { bar = !before; editing.focusPage(); if (!editing.readOnly) showKeyboard(); return }
         }
         bar = true
     }

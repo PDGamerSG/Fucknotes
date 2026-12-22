@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.example.fucknotes.document.DocumentCodec
+import com.example.fucknotes.document.pictures
 import com.example.fucknotes.document.ui.ClipboardContent
 import com.example.fucknotes.document.ui.DocumentCommand
 import com.example.fucknotes.document.ui.DocumentController
@@ -26,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /** What the shared editor asks of Android while somebody is editing. */
 @Stable
@@ -88,28 +90,25 @@ internal class AndroidDocumentHost(
     override suspend fun readClipboard(): ClipboardContent? {
         val held = withContext(Dispatchers.IO) { clipboard.read() } ?: return null
         val image = if (held.document == null && held.html == null) held.picture?.let { viewModel.pastePicture(it) } else null
-        return ClipboardContent(held.text, held.html, held.document ?: held.html?.let { fromWeb(it) }, image)
+        return ClipboardContent(held.text, held.html, held.document, image)
     }
 
-    /** Pasted HTML as blocks of our own, its pictures already filed under this note. */
-    private suspend fun fromWeb(html: String): String? = try {
-        val read = withContext(Dispatchers.Default) { DocumentBridge.readHtml(html) }
-        viewModel.keepPictures(read.pictures)
-        withContext(Dispatchers.Default) { DocumentCodec.encode(read.document) }
-    } catch (error: Exception) {
-        if (error is CancellationException) throw error
-        // The plain text is still there to paste.
-        null
+    override suspend fun storeImage(sha256: String, extension: String, bytes: ByteArray): Boolean = try {
+        viewModel.keepPicture(extension, bytes) == sha256
+    } catch (_: IOException) {
+        viewModel.tell("A picture could not be saved")
+        false
     }
 
     override suspend fun writeClipboard(content: ClipboardContent) {
         val image = content.image
         val file = image?.let { documents.pictureFile(it.sha256) }
         try {
-            // The editor hands over blocks; other programs read them as a web page, pictures included.
-            val html = content.html ?: content.document?.takeIf { image == null }?.let { json ->
-                withContext(Dispatchers.Default) { DocumentBridge.html(DocumentCodec.decode(json)) { documents.pictureFile(it) } }
-            }
+            // The editor's web page has no pictures in it, because only the app can read their files.
+            val html = withContext(Dispatchers.Default) {
+                content.document?.let(DocumentCodec::decode)?.takeIf { it.pictures().isNotEmpty() }
+                    ?.let { document -> DocumentBridge.html(document) { documents.pictureFile(it) } }
+            } ?: content.html
             withContext(Dispatchers.IO) { clipboard.write(content.copy(html = html), file, if (image?.extension == "png") "image/png" else "image/jpeg") }
         } catch (error: RuntimeException) {
             if (error is CancellationException) throw error

@@ -1,6 +1,7 @@
 package com.example.fucknotes.document.ui.engine
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
@@ -33,6 +34,21 @@ internal class TypingField(private val editing: Editing) {
     private var released: DocSelection? = null
     private var block: String? = null
 
+    /**
+     * What the platform still has in its own copy of the field while a new [value] has not reached
+     * it, which takes until the next frame. A key pressed before then is an edit of that copy, so it
+     * is compared with it, and put where the caret is by now.
+     */
+    private var behind: TextFieldValue? = null
+        set(new) { field = new; if (new != null) corrections++ }
+
+    /** Read by the field on the screen, so that a frame follows even when [value] comes out as it was. */
+    var corrections by mutableIntStateOf(0)
+        private set
+
+    /** The platform now holds [value]. */
+    fun shown() { behind = null }
+
     /** The selection is not inside one paragraph: a picture, cells, or several paragraphs. */
     private val across: Boolean get() = editing.state.selection.let { it.anchor.block != it.focus.block } || paragraph == null
     private val paragraph: Paragraph? get() = editing.state.document.locate(editing.state.caret.block)?.block as? Paragraph
@@ -46,7 +62,10 @@ internal class TypingField(private val editing: Editing) {
     /** Brings the field up to date after the document changed some other way. */
     fun follow() {
         val wanted = expected()
-        if (editing.state.caret.block != block || wanted.text != value.text || wanted.selection != value.selection) value = wanted
+        if (editing.state.caret.block != block || wanted.text != value.text || wanted.selection != value.selection) {
+            if (behind == null) behind = value
+            value = wanted
+        }
         block = editing.state.caret.block
     }
 
@@ -64,11 +83,13 @@ internal class TypingField(private val editing: Editing) {
     fun settled() { released = null }
 
     fun changed(next: TextFieldValue) {
-        val old = value
-        value = next
-        if (editing.readOnly) { value = old; return }
+        if (editing.readOnly) return
+        val late = behind != null
+        val old = behind ?: value
+        if (late) behind = next
         if (next.text == old.text) {
-            if (!focused) { value = old; return }
+            if (late || !focused) return
+            value = next
             released = editing.state.selection.takeIf { !it.collapsed && next.selection.collapsed }
             // The keyboard moved the cursor, as by a swipe over its space bar.
             if (next.selection != old.selection && !across) {
@@ -85,11 +106,13 @@ internal class TypingField(private val editing: Editing) {
         var head = 0
         val most = minOf(old.text.length, next.text.length) - tail
         while (head < most && old.text[head] == next.text[head]) head++
-        apply(old, head, old.text.length - tail, next.text.substring(head, next.text.length - tail))
+        apply(old, late, head, old.text.length - tail, next.text.substring(head, next.text.length - tail))
         // Kept as the keyboard has it whenever it is right, so that composing goes on.
         val wanted = expected()
         block = editing.state.caret.block
-        if (wanted.text != next.text || wanted.selection != next.selection) value = wanted
+        val right = wanted.text == next.text && wanted.selection == next.selection
+        value = if (right) next else wanted
+        behind = if (right) null else next
     }
 
     private fun commonEnd(a: String, b: String): Int {
@@ -98,14 +121,14 @@ internal class TypingField(private val editing: Editing) {
         return n
     }
 
-    private fun apply(old: TextFieldValue, start: Int, end: Int, inserted: String) {
+    private fun apply(old: TextFieldValue, late: Boolean, start: Int, end: Int, inserted: String) {
         if (across) {
             if (inserted.isEmpty()) editing.erase(forward = false) else write(inserted)
             return
         }
         val text = paragraph!!.text
-        // Two changes can arrive before the field is told about the first; then only the distance to the caret holds.
-        val shift = if (old.text.length == text.length + 1 && old.text.regionMatches(1, text, 0, text.length)) -1 else editing.state.caret.offset - old.selection.end
+        // Before the field is told about the last change, only the distance to the caret holds.
+        val shift = if (!late && old.text.length == text.length + 1 && old.text.regionMatches(1, text, 0, text.length)) -1 else editing.state.caret.offset - old.selection.end
         val from = (start + shift).coerceIn(0, text.length)
         val to = (end + shift).coerceIn(from, text.length)
         if (start == 0 && end > 0) {
@@ -113,6 +136,7 @@ internal class TypingField(private val editing: Editing) {
             if (inserted.isEmpty()) { if (end == 1) { editing.select(DocSelection(DocPosition(editing.state.caret.block, 0))); editing.erase(forward = false) } } else write(inserted.removePrefix(LEAD))
             return
         }
+        if (late && inserted.isEmpty() && to == from) { editing.erase(forward = false); return }
         if (to > from) {
             val range = DocSelection(DocPosition(editing.state.caret.block, from), DocPosition(editing.state.caret.block, to))
             if (inserted.isEmpty()) { editing.commit(editing.state.copy(selection = range).deleteSelection(), if (editing.state.selection.collapsed) EditKind.ERASING else EditKind.OTHER); return }

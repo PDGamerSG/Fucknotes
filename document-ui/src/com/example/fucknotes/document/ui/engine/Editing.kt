@@ -230,7 +230,16 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
         tally.update(state.document.blocks)
         countUp()
         view.pages(1, state.document.setup)
-        startLayout()
+    }
+
+    /**
+     * Begins the layout, once the composition that made this is over. The first text ever measured on
+     * Android makes a piece of Compose state shared by all text; made on the layout's thread, it would
+     * be unreadable to a composition under way, and the other way round.
+     */
+    fun open() {
+        typesetter.shaper.warmUp()
+        if (layingOut == null) startLayout()
     }
 
     // ---- what the toolbar reads --------------------------------------------

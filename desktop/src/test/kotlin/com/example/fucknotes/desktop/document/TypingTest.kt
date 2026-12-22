@@ -121,7 +121,7 @@ class TypingTest {
         // What an input method does: it writes a draft into the field, then writes over it.
         val field = TypingField(editing)
         editing.select(DocSelection(DocPosition("b0", 1)))
-        field.follow()
+        field.follow(); field.shown()
         fun compose(draft: String, done: Boolean) = field.changed(TextFieldValue("\na" + draft + "b", TextRange(2 + draft.length), if (done) null else TextRange(2, 2 + draft.length)))
         compose("n", false); compose("ni", false); compose("你", false)
         assertNotNull(field.value.composition)
@@ -129,10 +129,34 @@ class TypingTest {
         assertEquals("a你好b", texts.single())
         // Backspace of a touch keyboard at the start of a paragraph takes the line feed before it.
         editing.commit(EditState(words("x", "y"), DocSelection(DocPosition("b1", 0))))
-        field.follow()
+        field.follow(); field.shown()
         field.changed(TextFieldValue("y", TextRange(0)))
         assertEquals(listOf("xy"), texts)
         assertEquals(TextRange(2), field.value.selection)
+    }
+
+    @Test fun keysFasterThanTheScreenLandWhereTheCaretIs() = desk(words("one", "two")) {
+        // The platform edits its own copy of the field, which hears of the document only at the next frame.
+        val field = TypingField(editing)
+        editing.select(DocSelection(DocPosition("b0", 3)))
+        field.follow(); field.shown()
+        fun platform(text: String) = field.changed(TextFieldValue(text, TextRange(text.length)))
+        platform("\none\n"); platform("\none\ns"); platform("\none\nse")
+        assertEquals(listOf("one", "se", "two"), texts)
+        platform("\none\ns"); platform("\none\n"); platform("\none")
+        assertEquals(listOf("one", "two"), texts)
+        // An arrow key moved the caret in the document only.
+        field.follow(); field.shown()
+        editing.select(DocSelection(DocPosition("b1", 1)))
+        field.follow()
+        platform("\none!")
+        assertEquals(listOf("one", "t!wo"), texts)
+    }
+
+    @Test fun backspaceInAnEmptyDocumentLeavesTheFieldReady() = desk(words("")) {
+        press(Key.Backspace)
+        type("x")
+        assertEquals(listOf("x"), texts)
     }
 
     @Test fun readOnlyKeepsTheWords() = desk(words("safe"), readOnly = true) {

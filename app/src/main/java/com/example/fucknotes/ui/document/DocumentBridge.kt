@@ -4,10 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.ui.text.Paragraph
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import com.example.fucknotes.data.document.documentOfWords
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.formats.Docx
@@ -19,7 +23,10 @@ import com.example.fucknotes.document.ui.DocumentFonts
 import com.example.fucknotes.document.ui.DocumentHost
 import com.example.fucknotes.document.ui.DocumentPages
 import com.example.fucknotes.document.ui.fonts.BundledFonts
+import com.example.fucknotes.document.ui.layOutPages
 import com.example.fucknotes.media.DocumentType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -48,10 +55,15 @@ internal object DocumentBridge {
         resolver ?: createFontFamilyResolver(context.applicationContext).also { resolver = it }
     }
 
-    suspend fun layOut(context: Context, document: RichDocument, host: DocumentHost): DocumentPages =
-        missing()
-
-    private fun missing(): Nothing = error("Documents cannot be drawn in this version")
+    suspend fun layOut(context: Context, document: RichDocument, host: DocumentHost): DocumentPages {
+        val resolver = resolver(context)
+        // The first text ever measured makes a piece of Compose state shared by all text. Made on the
+        // layout's thread, it would be unreadable to a screen being composed at that moment.
+        withContext(Dispatchers.Main) {
+            Paragraph(" ", TextStyle(), Constraints(), Density(1f), resolver)
+        }
+        return layOutPages(document, host, resolver)
+    }
 
     fun read(kind: DocumentType.Kind, input: InputStream): Imported = when (kind) {
         DocumentType.Kind.DOCX -> Docx.read(input)
@@ -60,8 +72,6 @@ internal object DocumentBridge {
         DocumentType.Kind.TEXT -> return Imported(documentOfWords(input.readBytes().decodeToString()), emptyList(), null, emptyList())
         else -> error("This kind of file cannot become a document")
     }.ours()
-
-    fun readHtml(html: String): Imported = HtmlDocument.read(html).ours()
 
     private fun ImportedDocument.ours() = Imported(document, media.values.map { Picture(it.extension, it.bytes) }, title, warnings)
 
