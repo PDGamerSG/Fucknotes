@@ -105,7 +105,7 @@ internal fun noteEntries(desk: Desk, shell: ShellActions, uids: Set<String>): Li
     }
     line()
     item(ExportFormat.PDF.label, Glyph.EXPORT, enabled = open) { one?.let { shell.export(it.uid, ExportFormat.PDF) } }
-    sub("Export as", enabled = open) {
+    sub("Export as", Glyph.DOCUMENT, open) {
         if (one != null) for (format in exportFormats(one.type) - ExportFormat.PDF) item(format.label) { shell.export(one.uid, format) }
     }
     item("Print…", Glyph.PRINT, Shortcut(Key.P, "P"), open) { one?.let { shell.print(it.uid) } }

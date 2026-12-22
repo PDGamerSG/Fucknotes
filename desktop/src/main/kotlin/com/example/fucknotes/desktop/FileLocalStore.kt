@@ -10,7 +10,6 @@ import com.example.fucknotes.sync.LocalItem
 import com.example.fucknotes.sync.LocalStore
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
-import com.example.fucknotes.sync.StateHash
 import com.example.fucknotes.sync.WrongBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -448,15 +447,10 @@ class FileLocalStore(private val root: Path) : LocalStore, AutoCloseable {
         return found.filterNotNull().associateByTo(LinkedHashMap(found.size * 2)) { Key(it.kind, it.uid) }
     }
 
-    /**
-     * Up to 1.3.0 a page whose file was not to be found was taken out of the note as it was stored,
-     * beside the hash of the whole version. Such a note must never pass for that version, or the next
-     * edit would take the page from every device. With a base nobody has, the engine reads the
-     * version again, and an edit made before that is kept beside it.
-     */
+    /** A note that an earlier version stored without one of its pages is fetched again. */
     private fun Entry.wholeOrUnread(): Entry {
-        val whole = note == null || base == null || stamp != syncedStamp || note.hash().content == base.hash.content
-        return if (whole) this else copy(base = Base("", emptyList(), StateHash("", "")))
+        val whole = note == null || base == null || stamp != syncedStamp || base.isWhole(note)
+        return if (whole) this else copy(base = Base.UNREAD)
     }
 
     /** A file nobody could read makes way for a good one, but is not thrown away. */

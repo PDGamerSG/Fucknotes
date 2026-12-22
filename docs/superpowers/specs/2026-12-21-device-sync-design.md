@@ -52,6 +52,32 @@ carried by file names, so one listing shows what changed without opening anythin
 - A locked note that was never synced stays on its device. A synced note that is locked later
   stays synced, with its lock. The lock controls access in the app; it is not encryption.
 
+## Pictures, recordings and offline use
+
+Everything synced stays on the device. Nothing is evicted, and no file of a note lives in a cache
+folder. The pages of an imported PDF are pictures, so these rules decide whether a PDF opens offline.
+
+- A note arrives before its pictures. The files come beside the passes, four at a time, newest note
+  first and page by page. An edit never waits for them, and each finished file counts: a broken
+  download goes on with the files that are still missing.
+- Only the user takes a page out of a note. A note names every page of its version, whether or not
+  the file is here or anywhere, and an edit sends all of those names on.
+- A missing page shows a placeholder and is tried again: when a new file appears in the account, at
+  each start, and after each lost connection.
+- A file that the account lost is put back by any device that still has it. A file that is damaged
+  here is set aside (desktop: `damaged/`) and fetched again.
+- Up to 1.3.0 a page that was not to be found was taken out of the stored note, beside the hash of
+  the whole version. Such a note is recognised by that hash and gets `Base.UNREAD`, so its version is
+  read again. An edit made before that is kept beside the whole version. The desktop checks when it
+  reads a note file; Android checks every note once (`RoomLocalStore.findShortened`).
+- Downloads stop while less than 100 MB is free (`spareBytes`), so that there is room to write. The
+  status then says that the device is full, and the rest comes by itself once there is space.
+- Android asks JobScheduler to finish when the app is left. The desktop finishes while it is open.
+- Settings say how many notes are complete on the device and what they take up. A note is marked only
+  while something of it is missing.
+- "Save as PDF" is there for every kind of note, asks where to and needs no network. While a page is
+  still missing it says so and writes nothing.
+
 ## Timing
 
 While an app is open it asks Drive for news every two seconds, or every five once nothing has

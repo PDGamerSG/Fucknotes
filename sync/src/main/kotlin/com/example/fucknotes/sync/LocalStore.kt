@@ -6,7 +6,22 @@ import java.io.File
 
 /** The remote version a local item was last level with. */
 @Serializable
-data class Base(val rev: String, val ancestors: List<Ancestor>, val hash: StateHash)
+data class Base(val rev: String, val ancestors: List<Ancestor>, val hash: StateHash) {
+    /**
+     * Whether [note] is all of this version. Up to 1.3.0 a page whose file was not to be found was
+     * taken out of the note as it was stored, beside the hash of the whole version.
+     */
+    fun isWhole(note: NoteDoc) = note.hash().content == hash.content
+
+    companion object {
+        /**
+         * For a note that is not whole. It must never pass for the version it came from, or the next
+         * edit would take the page from every device. With a base that nobody has, the engine reads
+         * the version again, and an edit made before that is kept beside it.
+         */
+        val UNREAD = Base("", emptyList(), StateHash("", ""))
+    }
+}
 
 /**
  * One local folder or note, without its contents.
