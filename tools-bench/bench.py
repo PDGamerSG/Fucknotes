@@ -500,6 +500,8 @@ def main():
     state = lambda: re.search(r"\[" + re.escape(PKG) + r"\].*?status=(\S+?)\]", d.sh("dumpsys package dexopt"), re.S)
     installed = state()
     if a.compile != "install":
+        # An installer hands the packaged profile to the system; after adb the app has to do it.
+        d.sh(f"am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE {PKG}/androidx.profileinstaller.ProfileInstallReceiver")
         d.sh(f"cmd package compile -m {a.compile} -f {PKG}")
 
     runs = dict(start=5, open=3, move=2, write=2) if a.quick else dict(start=15, open=7, move=3, write=4)
