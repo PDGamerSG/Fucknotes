@@ -123,6 +123,30 @@ class OfflineNotebookTest {
         repo.deleteForever(listOf(id))
     }
 
+    @Test fun aPageThatAnEarlierVersionLeftOutComesBackAndNoEditTakesItFromTheAccount() = runBlocking {
+        val pages = List(3) { page(it) }
+        val media = pages.mapIndexed { i, bytes -> MediaRef(sha256(bytes), "png", "IMAGE", pageIndex = i, width = 595f, height = 842f, createdAt = i + 1L) }
+        val doc = NoteDoc("pdf", "Reader", "NOTEBOOK", pageCount = 3, media = media, createdAt = 1, updatedAt = 1)
+        pages.forEach { drive.create("blob.${sha256(it)}", it) }
+        drive.create("note.pdf.r1", Revision(rev = "r1", hash = doc.hash(), note = doc).encode())
+        val before = RoomLocalStore(context, db, OpenNotes())
+        engine(before).syncOnce()
+        // What 1.3.0 had: the note without the page, level with the version that has it, and never checked.
+        val id = db.syncDao().itemByUid(Kind.NOTE.key, "pdf")!!.localId
+        db.openHelper.writableDatabase.execSQL("DELETE FROM attachments WHERE noteId = $id AND pageIndex = 1")
+        db.openHelper.writableDatabase.execSQL("DELETE FROM sync_items WHERE kind NOT IN ('note', 'folder')")
+        restart()
+
+        engine().syncOnce()
+        val repo = NotesRepository(db)
+        assertEquals(3, repo.attachmentsForNote(id).size)
+        repo.rename(id, "Written on")
+        engine().syncOnce()
+        assertEquals("Written on", drive.note("pdf").title)
+        assertEquals(media, drive.note("pdf").media)
+        repo.deleteForever(listOf(id))
+    }
+
     private fun restart() {
         db.close()
         db = open()

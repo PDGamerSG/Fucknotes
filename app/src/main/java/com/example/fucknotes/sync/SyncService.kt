@@ -90,7 +90,11 @@ class SyncService internal constructor(
     fun activityStarted() {
         if (++startedActivities != 1) return
         scope.launch {
-            withContext(Dispatchers.IO) { finisher.drop() }
+            withContext(Dispatchers.IO) {
+                finisher.drop()
+                // Also without a network, so that it comes before most edits.
+                local.findShortened()
+            }
             control.withLock {
                 if (startedActivities == 0) return@withLock
                 // MainActivity can provide a debug backend before its first foreground callback.
