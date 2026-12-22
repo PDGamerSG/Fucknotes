@@ -223,10 +223,11 @@ class NotesRepository(
         val current = notes.contentOf(id) ?: return@writeTransaction false
         val next = edit(current)
         if (ink != null || next != current) notes.updateContent(
-            id, next.title, next.body, next.type, next.checklistJson, ink, next.paperStyle, next.colorArgb,
+            id, next.title, next.body, next.type, next.checklistJson, next.paperStyle, next.colorArgb,
             next.lineColorArgb, next.lineSpacingDp, next.pageFormat, next.pageCount,
             next.pagesExplicitlyCreated, next.appearance, System.currentTimeMillis(),
         )
+        if (ink != null) notes.updateInk(id, ink)
         true
     }
 

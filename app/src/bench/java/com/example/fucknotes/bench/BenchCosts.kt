@@ -61,6 +61,15 @@ class BenchCosts(private val context: Context) {
         lines.append("ink.same ${stored == note.drawingJson}\n")
         // Rewrites the row with what it already holds.
         time("note.write") { dao.update(note.copy(drawingJson = stored)) }
+        // A drawing that grew, as one does while writing: the whole note against what the editor's
+        // save writes, and then a save in which only a word changed. Then all as it was.
+        var grown = stored
+        time("grown.whole") { grown += " "; repo.save(note.copy(drawingJson = grown)) }
+        time("grown.content") { grown += " "; repo.saveContent(id, grown) { it } }
+        var words = 0
+        time("words.whole") { repo.save(note.copy(body = "${words++}")) }
+        time("words.content") { repo.saveContent(id, null) { it.copy(body = "${words++}") } }
+        dao.update(note)
         out.writeText(lines.toString())
     }
 }

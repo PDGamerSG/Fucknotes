@@ -102,11 +102,11 @@ interface NoteDao {
     )
     suspend fun contentOf(id: Long): NoteContent?
 
-    /** Stores a [NoteContent]. A null [ink] leaves the stored ink as it is. */
+    /** Stores a [NoteContent]. SQLite leaves the pages of the stored ink alone, however many there are. */
     @Query(
         """
         UPDATE notes SET title = :title, body = :body, type = :type, checklistJson = :checklistJson,
-          drawingJson = COALESCE(:ink, drawingJson), paperStyle = :paperStyle, colorArgb = :colorArgb,
+          paperStyle = :paperStyle, colorArgb = :colorArgb,
           lineColorArgb = :lineColorArgb, lineSpacingDp = :lineSpacingDp, pageFormat = :pageFormat,
           pageCount = :pageCount, pagesExplicitlyCreated = :pagesExplicitlyCreated,
           appearance = :appearance, updatedAt = MAX(updatedAt + 1, :now)
@@ -114,10 +114,17 @@ interface NoteDao {
         """
     )
     suspend fun updateContent(
-        id: Long, title: String, body: String, type: NoteType, checklistJson: String, ink: String?,
+        id: Long, title: String, body: String, type: NoteType, checklistJson: String,
         paperStyle: PaperStyle, colorArgb: Int, lineColorArgb: Int, lineSpacingDp: Int, pageFormat: String,
         pageCount: Int, pagesExplicitlyCreated: Boolean, appearance: PageAppearance, now: Long,
     )
+
+    /**
+     * Setting the id to what it is makes SQLite let go of the old drawing before it stores the new
+     * one, which then takes the same pages. Without it a save writes the drawing four times, not three.
+     */
+    @Query("UPDATE notes SET id = :id, drawingJson = :ink WHERE id = :id")
+    suspend fun updateInk(id: Long, ink: String)
 
     @Query(
         """
