@@ -349,16 +349,22 @@ class Bench:
         self.ready(self.open_at(title), 3)
         self.d.sh("input stylus keyevent KEYCODE_PAGE_DOWN")
         time.sleep(.5)
-        w, h = self.w, self.h
-        rounds = []
+        w, h, undo = self.w, self.h, self.d.nodes()["Undo"]
+        rounds, work = [], []
         for i in range(self.runs["write"]):
             self.d.command("clear")
-            y = int(h * (.3 + .06 * i))
+            y = int(h * (.47 + .11 * (i % 4)))
             done = self.d.driver(f"pen:{int(w * .15)}:{y}:{int(w * .85)}:{y + 60}:900")
             time.sleep(1.5)
-            rounds += self.d.events().between(done[0][1], done[-1][2] + 100_000_000)
+            e = self.d.events()
+            rounds += e.between(done[0][1], done[-1][2] + 100_000_000)
+            work.append(e.work())
+            # Put back, or the next run would find nothing under the eraser. Each stroke is a step.
+            self.d.driver(*["tap:%d:%d" % undo, "wait:60"] * 16)
+            time.sleep(2)
         self.d.sh("input stylus keyevent KEYCODE_PAGE_DOWN")
         self.put(f"erase.{title.replace('Bench ', '')}", frames(rounds))
+        self.put(f"erase.{title.replace('Bench ', '')}.work", works(work))
 
     def typing(self, title):
         self.shelf()
