@@ -1,6 +1,7 @@
 package com.example.fucknotes.ui.document
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.fucknotes.MainActivity
 import com.example.fucknotes.data.document.isBlank
 import com.example.fucknotes.document.ui.DocumentController
 import com.example.fucknotes.document.ui.DocumentEditor
@@ -136,7 +138,9 @@ fun DocumentScreen(
 
     val share: (ExportFormat, String) -> Unit = { format, title ->
         viewModel.export(format) { file, mime ->
-            context.startActivity(Intent.createChooser(viewModel.shareIntent(file, mime), title))
+            // The app opens such files too, but bringing the document back in is not what an export is for.
+            context.startActivity(Intent.createChooser(viewModel.shareIntent(file, mime), title)
+                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java))))
         }
     }
     val print: () -> Unit = {
