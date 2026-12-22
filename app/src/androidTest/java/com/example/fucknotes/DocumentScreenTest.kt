@@ -193,8 +193,9 @@ class DocumentScreenTest {
         settle { true }
     }
 
+    /** Some keyboards begin a sentence with a capital, as the page asks them to. */
     private fun shows(editor: DocumentViewModel, words: String) =
-        until({ "Saved: ${body(editor.noteId)}, open: ${editor.current.blocks}" }) { body(editor.noteId) == words }
+        until({ "Saved: ${body(editor.noteId)}, open: ${editor.current.blocks}" }) { body(editor.noteId).equals(words, ignoreCase = true) }
 
     /**
      * The caret blinks for half a minute, and Compose would play all of it before it calls the

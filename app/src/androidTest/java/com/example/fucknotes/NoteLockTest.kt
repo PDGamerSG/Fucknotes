@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.room.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.fucknotes.data.db.AppDatabase
@@ -60,7 +62,12 @@ class NoteLockTest {
     }
 
     @Test fun lockedShelfHidesBodyAndImagePreviews() {
-        val locked = NoteEntity(title = "Notebook", locked = true)
+        val locked = runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, AppDatabase::class.java)
+                .setDriver(BundledSQLiteDriver()).build()
+            db.noteDao().insert(NoteEntity(title = "Notebook", locked = true))
+            NotesRepository(db).search("Notebook").first().single().also { db.close() }
+        }
         compose.setContent {
             MaterialTheme {
                 Column {

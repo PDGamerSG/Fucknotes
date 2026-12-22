@@ -73,9 +73,9 @@ object Lasso {
         val scratch = StrokeInput()
         val result = mutableSetOf<Int>()
         strokes.forEachIndexed { index, inkStroke ->
-            val box = inkStroke.stroke.shape.computeBoundingBox()
+            val box = inkStroke.bounds
             if (box != null && (box.xMax < loop.left || box.xMin > loop.right || box.yMax < loop.top || box.yMin > loop.bottom)) return@forEachIndexed
-            val inputs = inkStroke.stroke.inputs
+            val inputs = inkStroke.inputs
             if (inputs.size == 0) return@forEachIndexed
             var inside = 0
             for (i in 0 until inputs.size) {

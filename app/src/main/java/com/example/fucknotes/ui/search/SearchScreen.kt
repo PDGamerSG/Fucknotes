@@ -34,10 +34,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.fucknotes.ServiceLocator
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.ui.components.EmptyState
 import com.example.fucknotes.ui.home.NoteRow
 import androidx.compose.foundation.clickable
+import com.example.fucknotes.ui.common.Milestones
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,7 +59,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    val results: StateFlow<List<NoteEntity>> = _query
+    val results: StateFlow<List<ListedNote>> = _query
         .debounce(180)
         .flatMapLatest { q -> if (q.isBlank()) flowOf(emptyList()) else repo.search(q) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -77,10 +78,11 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun setQuery(value: String) {
+        Milestones.reach("query")
         _query.value = value
     }
 
-    fun previewOf(note: NoteEntity): String = repo.plainTextOf(note).take(240)
+    fun previewOf(note: ListedNote): String = repo.previewOf(note)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,6 +100,7 @@ fun SearchScreen(
     val focus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(results) { if (results.isNotEmpty()) Milestones.reach("results ${results.size}") }
 
     Scaffold(
         topBar = {
@@ -155,7 +158,7 @@ fun SearchScreen(
                     items(results, key = { it.id }) { note ->
                         NoteRow(
                             note = note,
-                            preview = viewModel.previewOf(note),
+                            preview = remember(note) { viewModel.previewOf(note) },
                             firstPageImagePath = covers[note.id],
                             darkReader = note.appearance.isDark(darkReader),
                             selected = false,

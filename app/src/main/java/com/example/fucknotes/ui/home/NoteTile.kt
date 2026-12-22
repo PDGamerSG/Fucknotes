@@ -50,7 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.ui.common.PaperPreview
 import com.example.fucknotes.ui.editor.ink.NightPalette
@@ -74,7 +74,7 @@ import androidx.compose.ui.semantics.contentDescription
  */
 @Composable
 fun NoteTile(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     selected: Boolean,
     selectionMode: Boolean,
@@ -173,7 +173,7 @@ fun NoteTile(
  */
 @Composable
 fun NotePagePreview(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     firstPageImagePath: String? = null,
     darkReader: Boolean = false,
@@ -306,5 +306,5 @@ private fun typeBadge(type: NoteType): ImageVector? = when (type) {
 }
 
 /** When it was last edited, led by what it is where the picture alone could be a typed note. */
-internal fun noteCaption(note: NoteEntity): String =
+internal fun noteCaption(note: ListedNote): String =
     if (note.type == NoteType.DOCUMENT) "Document · ${relativeStamp(note.updatedAt)}" else relativeStamp(note.updatedAt)

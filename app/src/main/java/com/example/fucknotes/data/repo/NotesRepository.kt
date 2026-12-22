@@ -3,6 +3,8 @@ package com.example.fucknotes.data.repo
 import com.example.fucknotes.data.db.AppDatabase
 import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.FolderEntity
+import com.example.fucknotes.data.db.ListedNote
+import com.example.fucknotes.data.db.NoteContent
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
@@ -51,12 +53,8 @@ class NotesRepository(
 
     // ---- notes -------------------------------------------------------------
 
-    fun observeNotes(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
-        notes.observeNotes(archived, inFolderView, folderId, sort.name)
-
-    /** Display only. Always fetch full notes by id before exporting or editing. */
     fun observeShelf(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
-        notes.observeNotes(archived, inFolderView, folderId, sort.name, includeInk = false)
+        notes.observeNotes(archived, inFolderView, folderId, sort.name)
 
     suspend fun tabTitle(id: Long) = notes.tabTitle(id)
 
@@ -147,9 +145,9 @@ class NotesRepository(
             .sortedWith(compareBy({ it.folderId }, { it.title.lowercase() }, { it.id }))
     }
 
-    fun search(query: String): Flow<List<NoteEntity>> = notes.search(query.trim())
+    fun search(query: String): Flow<List<ListedNote>> = notes.search(query.trim())
 
-    fun observeTrash(): Flow<List<NoteEntity>> = notes.observeTrash()
+    fun observeTrash(): Flow<List<ListedNote>> = notes.observeTrash()
 
     fun countInFolder(folderId: Long?): Flow<Int> = notes.countInFolder(folderId)
 
@@ -214,6 +212,23 @@ class NotesRepository(
             archived = current.archived, locked = current.locked, deletedAt = current.deletedAt,
             reminderAt = current.reminderAt, updatedAt = maxOf(System.currentTimeMillis(), current.updatedAt + 1),
         ))
+    }
+
+    /**
+     * What the editor's autosave writes. The stored ink is neither read nor rewritten unless [ink]
+     * carries a new page, and nothing is written when nothing differs, so reading a note never
+     * moves it on the shelf. False when the note is gone.
+     */
+    suspend fun saveContent(id: Long, ink: String?, edit: (NoteContent) -> NoteContent): Boolean = db.writeTransaction {
+        val current = notes.contentOf(id) ?: return@writeTransaction false
+        val next = edit(current)
+        if (ink != null || next != current) notes.updateContent(
+            id, next.title, next.body, next.type, next.checklistJson, next.paperStyle, next.colorArgb,
+            next.lineColorArgb, next.lineSpacingDp, next.pageFormat, next.pageCount,
+            next.pagesExplicitlyCreated, next.appearance, System.currentTimeMillis(),
+        )
+        if (ink != null) notes.updateInk(id, ink)
+        true
     }
 
     suspend fun trash(ids: List<Long>) = notes.moveToTrash(ids, System.currentTimeMillis())
@@ -352,7 +367,7 @@ class NotesRepository(
         ids.forEachIndexed { index, id -> notes.setPosition(id, index.toLong() * NotePositions.STEP) }
     }
 
-    private suspend fun positionOf(id: Long?): Long? = id?.let { notes.getNote(it) }?.position
+    private suspend fun positionOf(id: Long?): Long? = id?.let { db.syncDao().note(it) }?.position
 
     private suspend fun renumberAll() {
         notes.idsByPosition().forEachIndexed { index, id ->
@@ -415,7 +430,7 @@ class NotesRepository(
 
     fun observeTagsForNote(noteId: Long): Flow<List<TagEntity>> = tags.observeTagsForNote(noteId)
 
-    fun observeNotesForTag(tagId: Long): Flow<List<NoteEntity>> = tags.observeNotesForTag(tagId)
+    fun observeNotesForTag(tagId: Long): Flow<List<ListedNote>> = tags.observeNotesForTag(tagId)
 
     private suspend fun touch(noteId: Long) = notes.touch(noteId, System.currentTimeMillis())
 
@@ -469,11 +484,9 @@ class NotesRepository(
     ) {
         val count = edit.newCount(pageCount)
         val unused = db.writeTransaction {
-            val note = checkNotNull(notes.getNote(noteId))
-            save(note.copy(
-                type = NoteType.NOTEBOOK, pageCount = count, pagesExplicitlyCreated = true,
-                pageFormat = page.encode(), drawingJson = drawingJson,
-            ))
+            check(saveContent(noteId, drawingJson) {
+                it.copy(type = NoteType.NOTEBOOK, pageCount = count, pagesExplicitlyCreated = true, pageFormat = page.encode())
+            })
             val removed = mutableSetOf<String>()
             val moved = attachments.forNote(noteId).mapNotNull { old ->
                 val next = edit.remap(old)
@@ -526,9 +539,11 @@ class NotesRepository(
 
     // ---- helpers -----------------------------------------------------------
 
-    fun checklistOf(note: NoteEntity): List<ChecklistItem> =
-        if (note.checklistJson.isBlank()) emptyList()
-        else runCatching { json.decodeFromString<List<ChecklistItem>>(note.checklistJson) }.getOrDefault(emptyList())
+    fun checklistOf(note: NoteEntity): List<ChecklistItem> = checklistOf(note.checklistJson)
+
+    private fun checklistOf(stored: String): List<ChecklistItem> =
+        if (stored.isBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<ChecklistItem>>(stored) }.getOrDefault(emptyList())
 
     fun encodeChecklist(items: List<ChecklistItem>): String = json.encodeToString(items)
 
@@ -536,11 +551,15 @@ class NotesRepository(
     fun inkOf(note: NoteEntity): List<InkStroke> = InkCodec.decode(note.drawingJson)
 
     /** Flattens any note type to searchable / exportable plain text. */
-    fun plainTextOf(note: NoteEntity): String = when (note.type) {
-        NoteType.TEXT, NoteType.DOCUMENT -> note.body
-        NoteType.CHECKLIST -> checklistOf(note).joinToString("\n") {
+    fun plainTextOf(note: NoteEntity): String = plainText(note.type, note.body, note.checklistJson)
+
+    /** The first lines of a note, for the list it stands in. */
+    fun previewOf(note: ListedNote): String = plainText(note.type, note.body, note.checklistJson).take(240)
+
+    private fun plainText(type: NoteType, body: String, checklist: String): String = when (type) {
+        NoteType.CHECKLIST -> checklistOf(checklist).joinToString("\n") {
             (if (it.checked) "[x] " else "[ ] ") + it.text
         }
-        NoteType.DRAWING, NoteType.NOTEBOOK -> note.body
+        NoteType.TEXT, NoteType.DOCUMENT, NoteType.DRAWING, NoteType.NOTEBOOK -> body
     }
 }

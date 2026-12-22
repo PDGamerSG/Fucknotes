@@ -34,7 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.model.LayoutMode
 import com.example.fucknotes.ui.theme.brand
 
@@ -47,7 +47,7 @@ import com.example.fucknotes.ui.theme.brand
 @Composable
 fun HomeShelf(
     state: HomeUiState,
-    previewOf: (NoteEntity) -> String,
+    previewOf: (ListedNote) -> String,
     onOpenNote: (Long) -> Unit,
     onToggleSelect: (Long) -> Unit,
     onNewNotebook: () -> Unit,
@@ -114,7 +114,7 @@ fun HomeShelf(
                     items(ordered, key = { it.id }) { note ->
                         NoteTile(
                             note = note,
-                            preview = previewOf(note),
+                            preview = remember(note) { previewOf(note) },
                             selected = note.id in state.selection,
                             selectionMode = state.inSelectionMode,
                             hasImages = (state.mediaByNote[note.id]?.images ?: 0) > 0,
@@ -175,7 +175,7 @@ fun HomeShelf(
                     items(ordered, key = { it.id }) { note ->
                         NoteRow(
                             note = note,
-                            preview = previewOf(note),
+                            preview = remember(note) { previewOf(note) },
                             firstPageImagePath = state.firstPageImageByNote[note.id],
                             arrival = state.waiting[note.id],
                             darkReader = note.appearance.isDark(state.settings.darkReader),

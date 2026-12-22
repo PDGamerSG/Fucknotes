@@ -15,7 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import com.example.fucknotes.ServiceLocator
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.PageSpec
@@ -23,6 +23,7 @@ import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.export.DocumentExporter
 import com.example.fucknotes.media.MediaStore
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.ui.editor.ink.PageInkStore
 import com.example.fucknotes.ui.editor.ink.drawPageImage
 import com.example.fucknotes.ui.editor.ink.forDarkReader
@@ -60,13 +61,13 @@ internal object PageCovers {
         versions.value = versions.value + (id to version(id) + 1)
     }
 
-    private fun keyOf(note: NoteEntity, dark: Boolean, version: Long) =
+    private fun keyOf(note: ListedNote, dark: Boolean, version: Long) =
         "cover-${if (dark) "d" else "l"}-${note.updatedAt}_$version"
 
-    fun ready(note: NoteEntity, dark: Boolean, version: Long): Bitmap? =
+    fun ready(note: ListedNote, dark: Boolean, version: Long): Bitmap? =
         memory.get("${note.id}/${keyOf(note, dark, version)}")
 
-    suspend fun load(context: Context, note: NoteEntity, dark: Boolean, version: Long): Bitmap? {
+    suspend fun load(context: Context, note: ListedNote, dark: Boolean, version: Long): Bitmap? {
         val name = keyOf(note, dark, version)
         val key = "${note.id}/$name"
         if (key in blank) return null
@@ -101,8 +102,7 @@ internal object PageCovers {
         val picture = store.open(PageInkStore.keyOf(note.drawingJson), spec, dark)?.pages?.get(0)
             ?.let { store.read(it) }?.copy(Bitmap.Config.ARGB_8888, false)
         val ink = picture ?: InkCodec.parse(note.drawingJson).mapNotNull { dto ->
-            InkCodec.decodeInputs(dto)?.takeIf { (InkCodec.startOf(it) ?: Float.MAX_VALUE) < spec.heightDp }
-                ?.let { InkCodec.build(dto, it) }
+            InkCodec.open(dto)?.takeIf { (InkCodec.startOf(it.inputs) ?: Float.MAX_VALUE) < spec.heightDp }
         }.takeIf { it.isNotEmpty() }?.let { rasterisePage(it, 0, spec, previewScale(spec), dark) { true } }
         if (images.isEmpty()) return ink
         val scale = previewScale(spec)
@@ -145,13 +145,14 @@ internal object PageCovers {
 
 /** The cover of [note], or null while there is none; an older one stays until the new one is made. */
 @Composable
-internal fun rememberCover(note: NoteEntity, dark: Boolean): Bitmap? {
+internal fun rememberCover(note: ListedNote, dark: Boolean): Bitmap? {
     val context = LocalContext.current.applicationContext
     val version by remember(note.id) { PageCovers.observeVersion(note.id) }
         .collectAsState(initial = PageCovers.version(note.id))
     var cover by remember(note.id, dark, version) { mutableStateOf(PageCovers.ready(note, dark, version)) }
     LaunchedEffect(note.id, note.updatedAt, note.locked, dark, version) {
         cover = if (note.locked) null else PageCovers.load(context, note, dark, version)
+        Milestones.reach("cover")
     }
     return cover
 }

@@ -80,6 +80,7 @@ import com.example.fucknotes.ui.components.SAVE_AS_PDF
 import com.example.fucknotes.ui.components.rememberPdfPlace
 import com.example.fucknotes.ui.editor.ExportDialog
 import com.example.fucknotes.ui.editor.tabs.EditorTabBar
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.ui.editor.tabs.OpenTabs
 import com.example.fucknotes.ui.theme.brand
 import kotlinx.coroutines.launch
@@ -268,6 +269,8 @@ fun DocumentScreen(
 @Composable
 private fun KeepPlace(viewModel: DocumentViewModel, controller: DocumentController) {
     LaunchedEffect(controller) {
+        Milestones.reach("page")
+        Milestones.reach("ready")
         viewModel.zoom?.let(controller::setZoom)
         if (!controller.readOnly && viewModel.current.isBlank()) controller.focusPage()
         androidx.compose.runtime.snapshotFlow { controller.zoom }.collect { viewModel.zoom = it }

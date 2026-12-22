@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Generated notes are not worth backing up. -->
+    <application
+        android:allowBackup="false"
+        tools:replace="android:allowBackup">
+
+        <!-- The launcher entry only: offering to open documents from here would add a second
+             Fucknotes to every chooser, and make Android forget which reader the owner chose. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Fucknotes"
+            android:windowSoftInputMode="adjustResize"
+            tools:node="replace">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".bench.BenchRecorder"
+            android:authorities="${applicationId}.recorder"
+            android:exported="false" />
+
+        <!-- Only the shell holds DUMP, so only adb can give these orders. -->
+        <receiver
+            android:name=".bench.BenchReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.example.fucknotes.bench.COMMAND" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

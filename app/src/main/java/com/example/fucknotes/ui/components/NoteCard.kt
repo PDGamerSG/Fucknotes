@@ -35,7 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.model.NoteType
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -45,7 +45,7 @@ import java.util.Locale
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun NoteCard(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     tagNames: List<String>,
     selected: Boolean,

@@ -11,7 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.fucknotes.ServiceLocator
 import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.FolderEntity
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.db.NoteMediaFlags
 import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.data.db.TagEntity
@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -55,7 +56,7 @@ sealed interface Scope {
 }
 
 data class HomeUiState(
-    val notes: List<NoteEntity> = emptyList(),
+    val notes: List<ListedNote> = emptyList(),
     val folders: List<FolderEntity> = emptyList(),
     val tags: List<TagEntity> = emptyList(),
     val scope: Scope = Scope.All,
@@ -164,7 +165,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             layout = settings.layout,
             sort = settings.sort,
             // Drop ids that vanished from the visible list so the action bar cannot act on ghosts.
-            selection = sel intersect notes.map { it.id }.toSet(),
+            selection = if (sel.isEmpty()) sel else sel intersect notes.mapTo(HashSet()) { it.id },
             settings = settings,
             tagsByNote = decor.tagsByNote,
             mediaByNote = decor.mediaByNote,
@@ -175,9 +176,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             progress = progress,
             busy = progress != null,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    }
+        // Thousands of rows are grouped and searched here; none of it belongs on the thread that draws.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
-    fun previewOf(note: NoteEntity): String = repo.plainTextOf(note).take(240)
+    fun previewOf(note: ListedNote): String = repo.previewOf(note)
 
     // ---- navigation --------------------------------------------------------
 
@@ -282,7 +286,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun shareIntentFor(file: File, mime: String) = exporter.shareIntent(file, mime)
 
-    private fun exportPdf(notes: List<NoteEntity>, onReady: (File, String) -> Unit) = viewModelScope.launch {
+    private fun exportPdf(notes: List<ListedNote>, onReady: (File, String) -> Unit) = viewModelScope.launch {
         if (notes.any { it.locked }) {
             _message.value = "Open locked notes individually to share them"
             return@launch

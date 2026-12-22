@@ -59,6 +59,7 @@ import com.example.fucknotes.data.ink.dotStride
 import com.example.fucknotes.data.ink.paperPitch
 import com.example.fucknotes.data.ink.paperStart
 import com.example.fucknotes.data.ink.PageSpec
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.data.model.FingerInputMode
 import com.example.fucknotes.data.model.InkTool
 import com.example.fucknotes.data.model.PaperStyle
@@ -169,8 +170,6 @@ internal fun InkSurface(
     inputTool: (() -> InkTool)? = null,
     eraserRadius: Float = 6f,
     topInsetDp: Float = 0f,
-    /** What to draw while stored ink is on its way; tools always work on [strokes]. */
-    shownStrokes: () -> List<InkStroke> = strokes,
     load: () -> InkLoad = { InkLoad.Done },
     contentVersion: Long = 0,
     onWetInk: (Boolean) -> Unit = {},
@@ -182,7 +181,7 @@ internal fun InkSurface(
     val strokeIndex = remember { StrokeIndex() }
     val renderer = remember { CanvasStrokeRenderer.create() }
     val createdPageCount = pageCount().coerceAtLeast(1)
-    val layers = if (notebook) rememberInkLayers(shownStrokes, load, camera, pageSpec, createdPageCount, darkReader, contentVersion) else null
+    val layers = if (notebook) rememberInkLayers(strokes, load, camera, pageSpec, createdPageCount, darkReader, contentVersion) else null
 
     // The gesture loop reads these on every event; holding them in updated state keeps the pointer
     // coroutine alive when the user simply picks a different pen.
@@ -772,6 +771,7 @@ internal fun InkSurface(
         PageImages(attachments, camera, pageSpec, notebook, darkReader, held = remember(pictures) { { pictures?.selected } })
 
         // Dry ink.
+        val seen = remember(contentVersion) { SeenInk() }
         Canvas(Modifier.fillMaxSize()) {
             val matrix = camera.worldToScreen()
             val viewport = camera.visibleWorldBounds(size.width, size.height)
@@ -782,7 +782,8 @@ internal fun InkSurface(
                 // itself has to carry the camera, or dry ink lands at raw world coordinates while
                 // wet ink stays under the pen.
                 if (notebook) {
-                    val dry = shownStrokes()
+                    val dry = currentStrokes()
+                    layers?.beginFrame()
                     // Clipped page by page, so ink never appears to run off the sheet onto the desk.
                     forEachVisiblePage(camera, pageHeightDp, size.height) { top ->
                         if (top >= pageCount().coerceAtLeast(1) * NotebookLayout.strideOf(pageSpec)) return@forEachVisiblePage
@@ -816,6 +817,7 @@ internal fun InkSurface(
                         }
                         native.restore()
                     }
+                    seen.drawn(loading = load().loading, whole = dry.isNotEmpty() || layers?.showing == true, waiting = layers?.waiting == true)
                     return@drawIntoCanvas
                 }
                 native.save()
@@ -832,6 +834,7 @@ internal fun InkSurface(
                     if (moving) native.restore()
                 }
                 native.restore()
+                seen.drawn(loading = load().loading, whole = currentStrokes().isNotEmpty(), waiting = false)
             }
         }
 
@@ -868,6 +871,18 @@ internal fun InkSurface(
 
         if (pictures != null && !readOnly) PictureOverlay(pictures, camera) { sheet() }
 
+    }
+}
+
+/** Announces, once each, that the opening page is on screen and that all of its ink is there. */
+private class SeenInk {
+    private var page = false
+    private var ready = false
+
+    fun drawn(loading: Boolean, whole: Boolean, waiting: Boolean) {
+        if (ready || waiting) return
+        if (!page && (whole || !loading)) { page = true; Milestones.reach("page") }
+        if (!loading) { ready = true; Milestones.reach("ready") }
     }
 }
 

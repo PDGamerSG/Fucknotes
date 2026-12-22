@@ -17,24 +17,6 @@ import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Collections
-import java.util.WeakHashMap
-
-/**
- * An Ink API stroke plus the tool that drew it.
- *
- * The tool is carried alongside rather than recovered from [Stroke.brush] because a [BrushFamily]
- * is an opaque native handle — tagging at creation time is exact, cheap and survives a round trip
- * through storage.
- */
-data class InkStroke(
-    val stroke: Stroke,
-    val tool: InkTool,
-    /** Optional clean-shape metadata; null keeps ordinary handwriting compact. */
-    val shape: InkShape? = null,
-) {
-    // The mesh is immutable. Compute once, off the UI thread for decoded ink.
-    val bounds = stroke.shape.computeBoundingBox()
-}
 
 /**
  * Persists Ink API strokes into the single `drawingJson` column on a note.
@@ -51,13 +33,6 @@ object InkCodec {
     // Omit optional shape tags on ordinary handwriting. The required brush/input fields are still
     // present, while old JSON remains readable because every omitted value has a decoder default.
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
-
-    /**
-     * Re-encoding every stroke on each autosave gets wasteful once a page runs long, so encoded
-     * bytes are memoised per stroke instance. Weak keys let strokes dropped by undo be collected.
-     */
-    private val encodedCache: MutableMap<Stroke, String> =
-        Collections.synchronizedMap(WeakHashMap())
 
     /**
      * Which tool a brush was made for. Strong and bounded rather than weak: brushes compare by
@@ -95,18 +70,19 @@ object InkCodec {
         val shape: InkShape? = null,
     )
 
-    private fun inputsOf(stroke: Stroke): String = encodedCache.getOrPut(stroke) {
+    /** Compressing a path costs far more than keeping it, so each stroke does it once. */
+    private fun inputsOf(ink: InkStroke): String = ink.storedInputs ?: run {
         val bytes = ByteArrayOutputStream().use { out ->
-            stroke.inputs.encode(out)
+            ink.inputs.encode(out)
             out.toByteArray()
         }
         Base64.encodeToString(bytes, Base64.NO_WRAP)
-    }
+    }.also { ink.storedInputs = it }
 
     /** Identifies what a stroke looks like: the same ink always gives the same stamp. */
     internal fun stamp(ink: InkStroke): Long {
-        val brush = ink.stroke.brush
-        var hash = inputsOf(ink.stroke).hashCode().toLong()
+        val brush = ink.brush
+        var hash = inputsOf(ink).hashCode().toLong()
         hash = hash * 1_000_003L + brush.colorIntArgb
         hash = hash * 1_000_003L + brush.size.toRawBits()
         return hash * 1_000_003L + ink.tool.ordinal * 31L + (ink.shape?.ordinal ?: -1)
@@ -115,26 +91,56 @@ object InkCodec {
     /** [strokes] added to the end of stored ink, without building what is already there. */
     fun append(raw: String, strokes: List<InkStroke>): String {
         if (raw.isBlank()) return encode(strokes)
+        if (strokes.isEmpty()) return raw
+        val encoded = encode(strokes)
+        join(raw, encoded)?.let { return it }
         val stored = json.decodeFromString<Page>(raw)
-        val added = json.decodeFromString<Page>(encode(strokes))
+        val added = json.decodeFromString<Page>(encoded)
         return json.encodeToString(stored.copy(strokes = stored.strokes + added.strokes))
     }
 
+    /** Two pages this codec wrote as one, copied rather than read; null when [first] is not one. */
+    internal fun join(first: String, second: String): String? {
+        if (!first.startsWith(PAGE_START) || !first.endsWith("}$PAGE_END")) return null
+        return StringBuilder(first.length + second.length)
+            .append(first, 0, first.length - PAGE_END.length).append(',')
+            .append(second, PAGE_START.length, second.length).toString()
+    }
+
+    /**
+     * The stored form of a page of ink. An autosave writes thousands of strokes that have not
+     * changed since the last one, so their paths are copied into one buffer of the right size
+     * instead of passing through the serializer; the text is the same, letter for letter.
+     */
     fun encode(strokes: List<InkStroke>): String {
         if (strokes.isEmpty()) return ""
-        val dtos = strokes.map { inkStroke ->
-            val brush = inkStroke.stroke.brush
-            StrokeDto(
-                inputs = inputsOf(inkStroke.stroke),
-                tool = inkStroke.tool.name,
-                colorArgb = brush.colorIntArgb,
-                size = brush.size,
-                epsilon = brush.epsilon,
-                shape = inkStroke.shape,
-            )
+        var size = 16
+        for (ink in strokes) size += inputsOf(ink).length + STROKE_OVERHEAD
+        val out = StringBuilder(size).append(PAGE_START)
+        strokes.forEachIndexed { i, ink ->
+            val brush = ink.brush
+            if (i > 0) out.append(',')
+            appendStroke(out, inputsOf(ink), ink.tool, brush.colorIntArgb, brush.size, brush.epsilon, ink.shape)
         }
-        return json.encodeToString(Page(strokes = dtos))
+        return out.append(PAGE_END).toString()
     }
+
+    /** Nothing here needs escaping: Base64, enum names and finite numbers. */
+    internal fun appendStroke(
+        out: StringBuilder, inputs: String, tool: InkTool, colorArgb: Int, size: Float, epsilon: Float, shape: InkShape?,
+    ) {
+        out.append("{\"inputs\":\"").append(inputs).append("\",\"tool\":\"").append(tool.name)
+            .append("\",\"colorArgb\":").append(colorArgb).append(",\"size\":").append(size)
+            .append(",\"epsilon\":").append(epsilon)
+        if (shape != null) out.append(",\"shape\":\"").append(shape.name).append('"')
+        out.append('}')
+    }
+
+    private const val PAGE_START = "{\"strokes\":["
+    private const val PAGE_END = "]}"
+
+    // The names of the fields, and room for the numbers in them.
+    private const val STROKE_OVERHEAD = 128
 
     fun decode(raw: String): List<InkStroke> = parse(raw).mapNotNull { decodeStroke(it) }
 
@@ -147,9 +153,53 @@ object InkCodec {
      */
     fun parse(raw: String): List<StrokeDto> {
         if (raw.isBlank()) return emptyList()
-        return runCatching { json.decodeFromString<Page>(raw) }.getOrNull()?.strokes.orEmpty().map { dto ->
+        val stored = parseOwn(raw) ?: runCatching { json.decodeFromString<Page>(raw) }.getOrNull()?.strokes
+        return stored.orEmpty().map { dto ->
             val tool = runCatching { InkTool.valueOf(dto.tool) }.getOrDefault(InkTool.PEN)
             daylightOfNightSlip(dto.colorArgb, tool)?.let { dto.copy(colorArgb = it) } ?: dto
+        }
+    }
+
+    /**
+     * Reads a page laid out exactly as [encode] lays it out, several times faster than the
+     * serializer, which looks at every letter of the paths. Null for any other JSON: another
+     * order of fields, spaces, escapes or a version this app does not know, all of which are the
+     * serializer's to judge.
+     */
+    internal fun parseOwn(raw: String): List<StrokeDto>? {
+        if (!raw.startsWith(PAGE_START) || !raw.endsWith("}$PAGE_END") || raw.indexOf('\\') >= 0) return null
+        val end = raw.length - PAGE_END.length
+        val strokes = ArrayList<StrokeDto>(raw.length / 400 + 16)
+        var at = PAGE_START.length
+        /** The text from after [name] to the next [until], or null when [name] is not what comes next. */
+        fun field(name: String, until: Char): String? {
+            if (!raw.startsWith(name, at)) return null
+            val from = at + name.length
+            val to = raw.indexOf(until, from)
+            if (to < 0 || to >= end) return null
+            at = to + 1
+            return raw.substring(from, to)
+        }
+        while (true) {
+            val inputs = field("{\"inputs\":\"", '"') ?: return null
+            val tool = field(",\"tool\":\"", '"') ?: return null
+            val color = field(",\"colorArgb\":", ',')?.toIntOrNull() ?: return null
+            val size = field("\"size\":", ',')?.toFloatOrNull() ?: return null
+            if (!raw.startsWith("\"epsilon\":", at)) return null
+            at += "\"epsilon\":".length
+            val from = at
+            while (at < end && raw[at] != ',' && raw[at] != '}') at++
+            val epsilon = raw.substring(from, at).toFloatOrNull() ?: return null
+            val shape = if (at < end && raw[at] == ',') {
+                val name = field(",\"shape\":\"", '"') ?: return null
+                InkShape.entries.firstOrNull { it.name == name } ?: return null
+            } else null
+            if (at >= end || raw[at] != '}') return null
+            strokes += StrokeDto(inputs, tool, color, size, epsilon, shape)
+            at++
+            if (at == end) return strokes
+            if (raw[at] != ',') return null
+            at++
         }
     }
 
@@ -157,8 +207,18 @@ object InkCodec {
     fun decodeStroke(dto: StrokeDto): InkStroke? = decodeInputs(dto)?.let { build(dto, it) }
 
     /** The cheap half of a stroke: where the pen went. */
-    internal fun decodeInputs(dto: StrokeDto): ImmutableStrokeInputBatch? = runCatching {
-        ByteArrayInputStream(Base64.decode(dto.inputs, Base64.NO_WRAP)).use { StrokeInputBatch.decode(it) }
+    internal fun decodeInputs(dto: StrokeDto): ImmutableStrokeInputBatch? = storedInputs(dto)?.batch
+
+    private fun storedInputs(dto: StrokeDto): StoredInputs? =
+        runCatching { StoredInputsReader.read(dto.inputs) }.getOrNull() ?: runCatching {
+            val batch = ByteArrayInputStream(Base64.decode(dto.inputs, Base64.NO_WRAP)).use { StrokeInputBatch.decode(it) }
+            StoredInputs(batch, StoredInputsReader.extentOf(batch))
+        }.getOrNull()
+
+    /** A stored stroke whose outline is made the first time something needs it. */
+    internal fun open(dto: StrokeDto): InkStroke? = runCatching {
+        val stored = storedInputs(dto) ?: return null
+        InkStroke.unbuilt(brushOf(dto), stored, toolOf(dto), dto.shape).also { it.storedInputs = dto.inputs }
     }.getOrNull()
 
     /** How far down the notebook a stroke begins. */
@@ -166,25 +226,25 @@ object InkCodec {
 
     /** The expensive half: the outline the pen leaves. */
     internal fun build(dto: StrokeDto, inputs: ImmutableStrokeInputBatch): InkStroke? = runCatching {
-        val tool = runCatching { InkTool.valueOf(dto.tool) }.getOrDefault(InkTool.PEN)
-        val brush = Brush.createWithColorIntArgb(
+        InkStroke(Stroke(brush = brushOf(dto), inputs = inputs), toolOf(dto), dto.shape).also { it.storedInputs = dto.inputs }
+    }.getOrNull()
+
+    private fun toolOf(dto: StrokeDto) = runCatching { InkTool.valueOf(dto.tool) }.getOrDefault(InkTool.PEN)
+
+    private fun brushOf(dto: StrokeDto): Brush {
+        val tool = toolOf(dto)
+        return Brush.createWithColorIntArgb(
             family = if (dto.shape != null && tool == InkTool.MARKER) shapeFamily else familyForTool(tool),
             colorIntArgb = colorForTool(tool, dto.colorArgb),
             size = dto.size,
             epsilon = dto.epsilon,
         )
-        InkStroke(Stroke(brush = brush, inputs = inputs), tool, dto.shape).also {
-            encodedCache[it.stroke] = dto.inputs
-        }
-    }.getOrNull()
+    }
 
-    /** Rebuilds only the brush, preserving the exact vector input batch and shape metadata. */
+    /** Another colour for the same path, outline and shape. */
     fun recolor(inkStroke: InkStroke, colorArgb: Int): InkStroke = inkStroke.copy(
-        stroke = Stroke(
-            brush = inkStroke.stroke.brush.copyWithColorIntArgb(colorForTool(inkStroke.tool, colorArgb)),
-            inputs = inkStroke.stroke.inputs,
-        )
-    )
+        stroke = inkStroke.stroke.run { copy(brush.copyWithColorIntArgb(colorForTool(inkStroke.tool, colorArgb))) },
+    ).also { it.storedInputs = inkStroke.storedInputs }
 
     /**
      * Builds the brush for a tool.

@@ -58,7 +58,6 @@ class LargeDrawingCursorTest {
         ).first()
 
         assertEquals(listOf("Large notebook"), notes.map { it.title })
-        assertEquals(ink, notes.single().drawingJson)
         assertEquals(ink, db.noteDao().observeNote(id).first()?.drawingJson)
         assertEquals(ink, db.noteDao().allNotes().single().drawingJson)
 
@@ -109,7 +108,7 @@ class LargeDrawingCursorTest {
         assertEquals(image.path, repo.observeAttachments(imported).first().single().path)
         assertEquals("Updated", repo.getNote(restored)?.title)
         assertEquals(listOf("lecture", "revised"), repo.observeTagsForNote(restored).first().map { it.name })
-        assertEquals(listOf(imported, restored), repo.observeNotes(null, false, false, SortOrder.MANUAL).first().map { it.id })
+        assertEquals(listOf(imported, restored), repo.observeShelf(null, false, false, SortOrder.MANUAL).first().map { it.id })
     }
 
     @Test fun failedAttachmentInsertRollsBackRestoredNote() = runBlocking {

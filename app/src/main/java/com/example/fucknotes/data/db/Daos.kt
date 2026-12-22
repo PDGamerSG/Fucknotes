@@ -10,26 +10,14 @@ import androidx.room.Update
 import androidx.room.Upsert
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.data.model.PageAppearance
+import com.example.fucknotes.data.model.PaperStyle
 import kotlinx.coroutines.flow.Flow
 
-// Home and the split picker never draw vector ink or lay out documents. Keep those large strings
-// out of SQLite's sort buffers and out of the Compose state retained by the shelf.
-private const val SHELF_COLUMNS = """id, title,
-    CASE WHEN :includeInk OR type != 'DOCUMENT' THEN body ELSE substr(body, 1, 400) END AS body,
-    type, checklistJson,
-    CASE WHEN :includeInk THEN drawingJson ELSE '' END AS drawingJson,
-    folderId, colorArgb, paperStyle, lineColorArgb, lineSpacingDp, pageFormat, pageCount,
-    pagesExplicitlyCreated, pinned, archived, locked, deletedAt, reminderAt, createdAt,
-    updatedAt, position, appearance,
-    CASE WHEN :includeInk THEN documentJson ELSE '' END AS documentJson"""
-
-/** For lists of any kind: a row to show and to open by id, never one to edit or to export. */
-private const val LIST_COLUMNS = """n.id, n.title,
-    CASE WHEN n.type = 'DOCUMENT' THEN substr(n.body, 1, 400) ELSE n.body END AS body,
-    n.type, n.checklistJson, '' AS drawingJson,
-    n.folderId, n.colorArgb, n.paperStyle, n.lineColorArgb, n.lineSpacingDp, n.pageFormat, n.pageCount,
-    n.pagesExplicitlyCreated, n.pinned, n.archived, n.locked, n.deletedAt, n.reminderAt, n.createdAt,
-    n.updatedAt, n.position, n.appearance, '' AS documentJson"""
+// Lists never draw vector ink or lay out documents, and show only the first lines of a text. Keep
+// the large columns out of SQLite's sort buffers and out of the Compose state retained by the shelf.
+private const val LIST_COLUMNS = """id, title, substr(body, 1, 400) AS body, type, checklistJson, folderId,
+    colorArgb, paperStyle, lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated,
+    pinned, archived, locked, deletedAt, reminderAt, createdAt, updatedAt, position, appearance"""
 
 @Dao
 interface NoteDao {
@@ -42,7 +30,8 @@ interface NoteDao {
      */
     @Query(
         """
-        SELECT $SHELF_COLUMNS FROM notes
+        SELECT $LIST_COLUMNS
+        FROM notes
         WHERE deletedAt IS NULL
           AND archived = :archived
           AND (:filterFolder = 0 OR folderId IS :folderId)
@@ -62,8 +51,7 @@ interface NoteDao {
         filterFolder: Boolean,
         folderId: Long?,
         sort: String,
-        includeInk: Boolean = true,
-    ): Flow<List<NoteEntity>>
+    ): Flow<List<ListedNote>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND locked = 1)")
     fun observeLocked(id: Long): Flow<Boolean>
@@ -107,19 +95,52 @@ interface NoteDao {
 
     @Query(
         """
-        SELECT $LIST_COLUMNS FROM notes n
+        SELECT title, body, type, checklistJson, paperStyle, colorArgb, lineColorArgb, lineSpacingDp, pageFormat,
+          pageCount, pagesExplicitlyCreated, appearance
+        FROM notes WHERE id = :id
+        """
+    )
+    suspend fun contentOf(id: Long): NoteContent?
+
+    /** Stores a [NoteContent]. SQLite leaves the pages of the stored ink alone, however many there are. */
+    @Query(
+        """
+        UPDATE notes SET title = :title, body = :body, type = :type, checklistJson = :checklistJson,
+          paperStyle = :paperStyle, colorArgb = :colorArgb,
+          lineColorArgb = :lineColorArgb, lineSpacingDp = :lineSpacingDp, pageFormat = :pageFormat,
+          pageCount = :pageCount, pagesExplicitlyCreated = :pagesExplicitlyCreated,
+          appearance = :appearance, updatedAt = MAX(updatedAt + 1, :now)
+        WHERE id = :id
+        """
+    )
+    suspend fun updateContent(
+        id: Long, title: String, body: String, type: NoteType, checklistJson: String,
+        paperStyle: PaperStyle, colorArgb: Int, lineColorArgb: Int, lineSpacingDp: Int, pageFormat: String,
+        pageCount: Int, pagesExplicitlyCreated: Boolean, appearance: PageAppearance, now: Long,
+    )
+
+    /**
+     * Setting the id to what it is makes SQLite let go of the old drawing before it stores the new
+     * one, which then takes the same pages. Without it a save writes the drawing four times, not three.
+     */
+    @Query("UPDATE notes SET id = :id, drawingJson = :ink WHERE id = :id")
+    suspend fun updateInk(id: Long, ink: String)
+
+    @Query(
+        """
+        SELECT $LIST_COLUMNS FROM notes
         WHERE deletedAt IS NULL
           AND (title LIKE '%' || :query || '%' OR (locked = 0 AND body LIKE '%' || :query || '%'))
         ORDER BY pinned DESC, updatedAt DESC
         """
     )
-    fun search(query: String): Flow<List<NoteEntity>>
+    fun search(query: String): Flow<List<ListedNote>>
 
-    @Query("SELECT $LIST_COLUMNS FROM notes n WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
-    fun observeTrash(): Flow<List<NoteEntity>>
+    @Query("SELECT $LIST_COLUMNS FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun observeTrash(): Flow<List<ListedNote>>
 
-    @Query("SELECT $LIST_COLUMNS FROM notes n WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
-    suspend fun notesWithReminders(): List<NoteEntity>
+    @Query("SELECT $LIST_COLUMNS FROM notes WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
+    suspend fun notesWithReminders(): List<ListedNote>
 
     @Query("SELECT * FROM notes")
     suspend fun allNotes(): List<NoteEntity>
@@ -281,13 +302,12 @@ interface TagDao {
 
     @Query(
         """
-        SELECT $LIST_COLUMNS FROM notes n
-        INNER JOIN note_tags nt ON nt.noteId = n.id
-        WHERE nt.tagId = :tagId AND n.deletedAt IS NULL
-        ORDER BY n.pinned DESC, n.updatedAt DESC
+        SELECT $LIST_COLUMNS FROM notes
+        WHERE deletedAt IS NULL AND id IN (SELECT noteId FROM note_tags WHERE tagId = :tagId)
+        ORDER BY pinned DESC, updatedAt DESC
         """
     )
-    fun observeNotesForTag(tagId: Long): Flow<List<NoteEntity>>
+    fun observeNotesForTag(tagId: Long): Flow<List<ListedNote>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun link(ref: NoteTagCrossRef)

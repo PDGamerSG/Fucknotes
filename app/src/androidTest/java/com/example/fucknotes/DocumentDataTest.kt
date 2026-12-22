@@ -10,6 +10,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.fucknotes.data.backup.BackupManager
 import com.example.fucknotes.data.db.AppDatabase
 import com.example.fucknotes.data.document.DocumentRepository
+import com.example.fucknotes.data.ink.NotebookPageEdit
+import com.example.fucknotes.data.ink.PageSpec
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.data.model.PageAppearance
@@ -143,13 +145,36 @@ class DocumentDataTest {
         assertTrue("${row.documentJson.length}", row.documentJson.length > 4_000_000)
         assertEquals(document, documents.read(row).document)
         val shelf = repo.observeShelf(null, inFolderView = false, archived = false, sort = SortOrder.UPDATED_DESC).first().single()
-        assertEquals("", shelf.documentJson)
         assertEquals(400, shelf.body.length)
         val found = repo.search("needle at the end").first().single()
         assertEquals(id, found.id)
-        assertTrue(found.body.length <= 400 && found.documentJson.isEmpty())
+        assertTrue(found.body.length <= 400)
         repo.trash(listOf(id))
-        assertEquals("", repo.observeTrash().first().single().documentJson)
+        assertEquals(id, repo.observeTrash().first().single().id)
+    }
+
+    /** Lists and the note editor read a row without these two, so nothing they store may touch them. */
+    @Test fun whatIsReadWithoutItsInkAndDocumentIsNeverStoredWithoutThem() = runBlocking {
+        val id = documents.create(null, "Kept", words("The words"))
+        val json = repo.getNote(id)!!.documentJson
+        db.noteDao().update(repo.getNote(id)!!.copy(drawingJson = "ink"))
+        assertTrue(repo.saveContent(id, ink = null) { it.copy(title = "Renamed", body = "Edited", pageCount = 2) })
+        repo.rename(id, "Again")
+        repo.setPinned(listOf(id), true)
+        repo.setLocked(listOf(id), true)
+        repo.setReminder(id, 1L)
+        repo.setArchived(listOf(id), true)
+        repo.trash(listOf(id))
+        repo.restore(listOf(id))
+        var note = repo.getNote(id)!!
+        assertEquals("ink", note.drawingJson)
+        assertEquals(json, note.documentJson)
+        assertEquals("Edited", note.body)
+
+        repo.editNotebookPages(id, 2, PageSpec.Default, NotebookPageEdit.Delete(1), "new ink", insertedImage = null)
+        note = repo.getNote(id)!!
+        assertEquals("new ink", note.drawingJson)
+        assertEquals("Turning pages is no reason to lose a document", json, note.documentJson)
     }
 
     @Test fun duplicateMergeAndColourKeepFormattingAndPictures() = runBlocking {

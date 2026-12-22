@@ -16,7 +16,6 @@ import com.example.fucknotes.data.db.TagEntity
 import androidx.ink.strokes.Stroke
 import com.example.fucknotes.data.ink.DEFAULT_RULE_SPACING_DP
 import com.example.fucknotes.data.ink.InkCodec
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import com.example.fucknotes.data.ink.InkCache
 import com.example.fucknotes.data.ink.InkStroke
@@ -48,9 +47,10 @@ import com.example.fucknotes.media.AudioRecorder
 import com.example.fucknotes.media.MediaStore
 import com.example.fucknotes.media.PictureBaker
 import com.example.fucknotes.reminder.ReminderScheduler
-import androidx.compose.runtime.derivedStateOf
+import com.example.fucknotes.ui.common.Milestones
 import com.example.fucknotes.ui.editor.ink.InkBuilders
 import com.example.fucknotes.ui.editor.ink.InkLoad
+import com.example.fucknotes.ui.editor.ink.PageInkLayers
 import com.example.fucknotes.ui.editor.ink.PageInkStore
 import com.example.fucknotes.ui.editor.ink.PictureGeometry
 import com.example.fucknotes.ui.editor.ink.Sheet
@@ -145,9 +145,6 @@ data class EditorUiState(
     val activePen: PenPreset get() = pens.getOrElse(selectedPen) { DefaultPenTray.first() }
     /** The rule spacing to draw with, in world units. */
     val ruleSpacingDp: Float get() = lineSpacingDp.takeIf { it > 0 }?.toFloat() ?: DEFAULT_RULE_SPACING_DP
-
-    val wordCount: Int get() = body.split(Regex("\\s+")).count { it.isNotBlank() }
-    val charCount: Int get() = body.length
 }
 
 class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewModel(app) {
@@ -226,6 +223,9 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     private var inkDirty = false
     private var encodedInk = ""
 
+    /** The ink in the database, as far as this editor has read or written it. */
+    private var storedInk = ""
+
     /**
      * False until every stored stroke is on the page. Ink is streamed in after the page shows,
      * and a save in that window must keep the stored JSON as it is: encoding the half-built list
@@ -242,13 +242,6 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     internal var inkLoad by mutableStateOf(InkLoad(loading = true, store = pictures))
         private set
 
-    /** The strokes of the page being opened, shown first when it has no picture yet. */
-    private var early by mutableStateOf<List<InkStroke>>(emptyList())
-    private val shown = derivedStateOf { if (early.isEmpty()) strokes else early + strokes }
-
-    /** What the page draws; the same list as [strokes] once the stored ink has arrived. */
-    val shownStrokes: List<InkStroke> get() = shown.value
-
     /**
      * Builds the stored strokes away from the main thread. Until they are all there [strokes]
      * holds only what is being written now, and the stored ink then goes in front of it in one
@@ -257,39 +250,35 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     private fun loadInk(json: String, page: PageSpec) = viewModelScope.launch {
         val hadPictures = inkLoad.pictures != null
         val stored = withContext(InkBuilders) {
-            val dtos = InkCodec.parse(json)
-            val inputs = dtos.chunked(256).map { part -> async { part.map(InkCodec::decodeInputs) } }.awaitAll().flatten()
-            val built = arrayOfNulls<InkStroke>(dtos.size)
-            suspend fun build(which: List<Int>) = coroutineScope {
-                which.chunked(48).forEach { part ->
-                    launch { part.forEach { i -> built[i] = inputs[i]?.let { InkCodec.build(dtos[i], it) } } }
-                }
-            }
-            val (first, rest) = if (hadPictures || _state.value.type != NoteType.NOTEBOOK) emptyList<Int>() to dtos.indices.toList() else {
-                val centre = readingPosition.camera.pageAtCentre(page)
-                dtos.indices.partition { i -> inputs[i]?.let { InkCodec.startOf(it) }
-                    ?.let { NotebookLayout.pageIndexAt(it, page) in centre - 1..centre + 1 } ?: false }
-            }
-            if (first.isNotEmpty()) {
-                build(first)
-                val opening = first.mapNotNull { built[it] }
-                withContext(Dispatchers.Main.immediate) { early = opening }
-            }
-            build(rest)
-            built.filterNotNull()
+            val opened = InkCodec.parse(json).chunked(256)
+                .map { part -> async { part.mapNotNull(InkCodec::open) } }.awaitAll().flatten()
+            // A long notebook builds outlines page by page as they are drawn. Without a picture the
+            // page being opened needs them at once, and an endless canvas always draws them all.
+            val paged = _state.value.type == NoteType.NOTEBOOK && opened.size >= PageInkLayers.MIN_STROKES
+            if (!paged || !hadPictures) opened.filter { !paged || it.near(page) }.chunked(48)
+                .map { part -> async { part.forEach { it.stroke } } }.awaitAll()
+            opened
         }
         // History recorded meanwhile knew only the new strokes; the stored ones were there too.
         for (stack in listOf(undoStack, redoStack)) for (i in stack.indices) {
             (stack[i] as? Step.Ink)?.let { stack[i] = Step.Ink(stored + it.strokes) }
         }
         strokes = if (strokes.isEmpty()) stored else stored + strokes
-        early = emptyList()
         inkLoad = InkLoad(loading = false, store = pictures, stored = stored.size)
         inkLoaded = true
         if (!inkDirty) {
             InkCache.put(noteId, json, strokes)
             if (!hadPictures) publishPictures()
         } else scheduleSave()
+        // Shown from their pictures until now; the pen, the eraser and a zoom want the real thing.
+        if (hadPictures) withContext(InkBuilders) { stored.forEach { if (it.near(page)) it.stroke } }
+    }
+
+    /** On the page this notebook was left at, or next to it. */
+    private fun InkStroke.near(page: PageSpec): Boolean {
+        val box = bounds ?: return true
+        val centre = readingPosition.camera.pageAtCentre(page)
+        return NotebookLayout.pageIndexAt(box.yMax, page) >= centre - 1 && NotebookLayout.pageIndexAt(box.yMin, page) <= centre + 1
     }
 
     /** Leaves pictures of the pages behind, so the note opens on them next time. */
@@ -383,10 +372,10 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
     ) {
         val current = _state.value
         val page = PageSpec.decode(note.pageFormat)
+        storedInk = note.drawingJson
         val rebuild = opening || !current.loaded || note.drawingJson != encodedInk || page != current.page
         if (rebuild) {
             inkJob?.cancel()
-            early = emptyList()
             encodedInk = note.drawingJson
             inkDirty = false
             strokes = cached.orEmpty()
@@ -983,7 +972,12 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                     val moved = original.chunked(64).map { part -> async(InkBuilders) { part.mapNotNull { ink ->
                         // Keep a stroke that crosses a boundary whole, with its centre page.
                         val bounds = ink.bounds ?: return@mapNotNull ink
-                        val old = NotebookLayout.pageIndexAt((bounds.yMin + bounds.yMax) / 2f, page)
+                        val first = NotebookLayout.pageIndexAt(bounds.yMin, page)
+                        // Only near a boundary does it take the exact outline to tell.
+                        val old = if (first == NotebookLayout.pageIndexAt(bounds.yMax, page)) first else {
+                            val exact = ink.stroke.shape.computeBoundingBox() ?: return@mapNotNull ink
+                            NotebookLayout.pageIndexAt((exact.yMin + exact.yMax) / 2f, page)
+                        }
                         val target = edit.destination(old) ?: return@mapNotNull null
                         if (old == target) ink else com.example.fucknotes.ui.editor.ink.Lasso.translate(
                             ink, 0f, (target - old) * NotebookLayout.strideOf(page),
@@ -1007,6 +1001,7 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
                     canRedoInk = false
                     strokes = next
                     encodedInk = encoded
+                    storedInk = encoded
                     inkDirty = false
                     InkCache.put(noteId, encoded, next)
                     reachedPages = count
@@ -1360,17 +1355,13 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             val s = _state.value
             val savingRevision = revision
             if (!s.loaded || s.removed || savedRevision == savingRevision) return@withLock
+            Milestones.reach("save-begin")
             val snapshot = strokes
             val snapshotPageCount = pageCount
             val snapshotExplicitPages = pagesExplicitlyCreated
-            val existing = repo.getNote(noteId) ?: run {
-                savedRevision = revision
-                reportBusy()
-                return@withLock
-            }
 
-            // Encoding compresses every input batch, so only pay for it when the ink actually moved,
-            // and never on the main thread.
+            // Encoding compresses every new input batch, so only pay for it when the ink actually
+            // moved, and never on the main thread.
             if (inkDirty && inkLoaded) {
                 encodedInk = withContext(Dispatchers.Default) { InkCodec.encode(snapshot) }
                 inkDirty = strokes !== snapshot
@@ -1381,28 +1372,36 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             val drawing = if (inkLoaded || snapshot.isEmpty()) encodedInk
                 else withContext(Dispatchers.Default) { InkCodec.append(encodedInk, snapshot) }
 
-            val next = existing.copy(
-                title = s.title,
-                body = s.body,
-                type = s.type,
-                checklistJson = repo.encodeChecklist(s.checklist),
-                drawingJson = drawing,
-                paperStyle = s.paperStyle,
-                colorArgb = s.colorArgb,
-                lineColorArgb = s.lineColorArgb,
-                lineSpacingDp = s.lineSpacingDp,
-                pageFormat = s.page.encode(),
-                appearance = s.appearance,
-                pageCount = snapshotPageCount.coerceAtLeast(1),
-                pagesExplicitlyCreated = snapshotExplicitPages,
-            )
             // Opening a note is not an edit. The shelf sorts by "last edited", and every leave,
             // stop and screen pop used to rewrite the row — so reading a notebook moved it to the
             // top. Only write, and only bump the timestamp, when something actually differs.
-            withContext(Dispatchers.IO) {
-                if (next != existing) repo.save(next)
+            val saved = withContext(Dispatchers.IO) {
+                val checklist = repo.encodeChecklist(s.checklist)
+                repo.saveContent(noteId, drawing.takeIf { it != storedInk }) { stored ->
+                    stored.copy(
+                        title = s.title,
+                        body = s.body,
+                        type = s.type,
+                        checklistJson = checklist,
+                        paperStyle = s.paperStyle,
+                        colorArgb = s.colorArgb,
+                        lineColorArgb = s.lineColorArgb,
+                        lineSpacingDp = s.lineSpacingDp,
+                        pageFormat = s.page.encode(),
+                        appearance = s.appearance,
+                        pageCount = snapshotPageCount.coerceAtLeast(1),
+                        pagesExplicitlyCreated = snapshotExplicitPages,
+                    )
+                }
             }
+            if (!saved) {
+                savedRevision = revision
+                reportBusy()
+                return@withLock
+            }
+            storedInk = drawing
             savedRevision = savingRevision
+            Milestones.reach("save-end")
             reportBusy()
         }
     }

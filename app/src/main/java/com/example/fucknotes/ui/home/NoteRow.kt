@@ -24,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.fucknotes.sync.Arrival
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.ui.components.relativeStamp
 import com.example.fucknotes.ui.theme.Radii
 import com.example.fucknotes.ui.theme.brand
@@ -37,7 +37,7 @@ import com.example.fucknotes.ui.theme.brand
  */
 @Composable
 fun NoteRow(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     firstPageImagePath: String? = null,
     arrival: Arrival? = null,

@@ -38,10 +38,11 @@ class PageInkLayersTest {
 
     @After fun restore() = inst.runOnMainSync { inkLayersEnabled = true }
 
-    private fun stroke(i: Int, color: Int, tool: InkTool = InkTool.PEN, width: Float = 2f): InkStroke {
+    private fun stroke(i: Int, color: Int, tool: InkTool = InkTool.PEN, width: Float = 2f) =
+        stroke(30f + (i % 20) * 26f, 40f + (i / 20) * 34f, color, tool, width)
+
+    private fun stroke(x: Float, y: Float, color: Int, tool: InkTool, width: Float): InkStroke {
         val batch = MutableStrokeInputBatch()
-        val x = 30f + (i % 20) * 26f
-        val y = 40f + (i / 20) * 34f
         repeat(12) { batch.add(InputToolType.STYLUS, x + it * 2f, y + sin(it.toFloat()) * 8f, it * 16L) }
         return InkStroke(Stroke(InkCodec.brushFor(tool, color, width, 1f), batch), tool)
     }
@@ -94,7 +95,12 @@ class PageInkLayersTest {
         val pixels = IntArray(seen.width * seen.height / 2).also { seen.getPixels(it, 0, seen.width, 0, seen.height / 4, seen.width, seen.height / 2) }
         org.junit.Assume.assumeTrue("needs a real screen", pixels.any { it != pixels[0] })
         check("at rest")
-        val marker = stroke(405, 0xFFE23B3B.toInt(), width = 9f)
+        // In the middle of what is on screen: the foot of the page is out of sight on a wide display.
+        val inView = camera.visibleWorldBounds(camera.viewportWidthPx, camera.viewportHeightPx)
+        val marker = stroke(
+            minOf(inView.right, PageSpec().widthDp) / 2, (inView.top + inView.bottom) / 2,
+            0xFFE23B3B.toInt(), InkTool.PEN, width = 9f,
+        )
         val before = shot()
         inst.runOnMainSync { ink = base + marker }
         // Polled: a loaded emulator can take longer than one screenshot to show any frame at all.

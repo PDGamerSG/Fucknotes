@@ -32,7 +32,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.fucknotes.ServiceLocator
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.ui.components.ConfirmDialog
 import com.example.fucknotes.ui.components.EmptyState
 import com.example.fucknotes.ui.home.NoteRow
@@ -49,7 +49,7 @@ class TrashViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = ServiceLocator.notes(app)
 
-    val notes: StateFlow<List<NoteEntity>> = repo.observeTrash()
+    val notes: StateFlow<List<ListedNote>> = repo.observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** First-page images, so a trashed PDF or deck is recognisable by its cover. */
@@ -74,7 +74,7 @@ class TrashViewModel(app: Application) : AndroidViewModel(app) {
         ids.forEach(OpenTabs::forget)
     }
 
-    fun previewOf(note: NoteEntity): String = repo.plainTextOf(note).take(240)
+    fun previewOf(note: ListedNote): String = repo.previewOf(note)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -84,7 +84,7 @@ fun TrashScreen(viewModel: TrashViewModel, onBack: () -> Unit) {
     val covers by viewModel.firstPageImageByNote.collectAsStateWithLifecycle()
     val darkReader by viewModel.darkReader.collectAsStateWithLifecycle()
     var confirmEmpty by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<NoteEntity?>(null) }
+    var confirmDelete by remember { mutableStateOf<ListedNote?>(null) }
 
     Scaffold(
         topBar = {
