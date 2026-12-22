@@ -8,6 +8,7 @@ import com.example.fucknotes.sync.FakeDrive
 import com.example.fucknotes.sync.FolderDoc
 import com.example.fucknotes.sync.Kind
 import com.example.fucknotes.sync.LocalStore
+import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.MemoryStore
 import com.example.fucknotes.sync.NoteDoc
 import com.example.fucknotes.sync.SyncEngine
@@ -66,6 +67,35 @@ class DesktopSyncTest {
         Library(desktop).rename("n0", "Renamed on the Mac")
         settle(engine, tabletEngine)
         assertEquals("Renamed on the Mac", tablet.note("n0")?.title)
+    }
+
+    @Test
+    fun pagesThat130LeftOutComeBackAndNoEditTakesThemFromTheAccount() = runBlocking {
+        val tablet = MemoryStore()
+        val tabletEngine = engine(tablet, "tablet")
+        val media = List(3) { page -> MediaRef(tablet.addMedia("page $page".toByteArray()), "png", "IMAGE", pageIndex = page) }
+        for (uid in listOf("read", "edited")) tablet.put(NoteDoc(uid, uid, "NOTEBOOK", pageCount = 3, media = media, updatedAt = 10))
+        tabletEngine.syncOnce()
+        val root = temp.newFolder("shortened").toPath()
+        tablet.items().forEach { item ->
+            val whole = checkNotNull(tablet.note(item.uid))
+            write130(root, whole.copy(media = media - media[1]), checkNotNull(item.base).rev, whole)
+        }
+        val desktop = FileLocalStore(root)
+        // Written on before the new version had a chance to look at the account.
+        Library(desktop).change(listOf("edited")) { it.copy(body = "Written on the Mac") }
+        val engine = engine(desktop, "mac")
+        settle(engine, tabletEngine)
+        Library(desktop).change(listOf("read")) { it.copy(body = "Read, then written on") }
+        settle(engine, tabletEngine)
+
+        assertEquals("Read, then written on", tablet.note("read")?.body)
+        assertEquals("The page is back before an edit goes up", media, tablet.note("read")?.media)
+        val notes = tablet.items().mapNotNull { tablet.note(it.uid) }
+        assertTrue("The edit is kept", notes.any { it.body == "Written on the Mac" })
+        assertTrue("So are all the pages", notes.any { it.uid != "read" && it.media == media })
+        assertEquals(emptyList<String>(), desktop.missingBlobs())
+        desktop.close()
     }
 
     @Test

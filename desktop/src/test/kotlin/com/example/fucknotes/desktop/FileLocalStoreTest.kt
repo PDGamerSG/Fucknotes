@@ -256,9 +256,10 @@ class FileLocalStoreTest {
 }
 
 /** A file as the 1.3.0 app left it. */
-internal fun write130(root: Path, note: NoteDoc, rev: String) {
+/** [whole] is the version in the account, where 1.3.0 could store less of it. */
+internal fun write130(root: Path, note: NoteDoc, rev: String, whole: NoteDoc = note) {
     val items = Files.createDirectories(root.resolve("items"))
-    val hash = note.hash()
+    val hash = whole.hash()
     Files.writeString(
         items.resolve("note.${sha256(note.uid)}.json"),
         """{"base":{"rev":"$rev","ancestors":[],"hash":{"content":"${hash.content}","meta":"${hash.meta}"}},"note":${desktopJson.encodeToString(note)},"stamp":"s-${note.uid}"}""",
