@@ -100,8 +100,7 @@ internal object PageCovers {
         val picture = store.open(PageInkStore.keyOf(note.drawingJson), spec, dark)?.pages?.get(0)
             ?.let { store.read(it) }?.copy(Bitmap.Config.ARGB_8888, false)
         val ink = picture ?: InkCodec.parse(note.drawingJson).mapNotNull { dto ->
-            InkCodec.decodeInputs(dto)?.takeIf { (InkCodec.startOf(it) ?: Float.MAX_VALUE) < spec.heightDp }
-                ?.let { InkCodec.build(dto, it) }
+            InkCodec.open(dto)?.takeIf { (InkCodec.startOf(it.inputs) ?: Float.MAX_VALUE) < spec.heightDp }
         }.takeIf { it.isNotEmpty() }?.let { rasterisePage(it, 0, spec, previewScale(spec), dark) { true } }
         if (images.isEmpty()) return ink
         val scale = previewScale(spec)
