@@ -140,7 +140,7 @@ tasks.register<JavaExec>("libraryBench") {
 
 tasks.register<JavaExec>("windowRun") {
     group = "verification"
-    description = "Work in the real window and look at what it saved: -Pphase=write, again, other, typing or keys"
+    description = "Work in the real window and look at what it saved: -Pphase=write, again, other, typing, keys or top"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "com.example.fucknotes.desktop.run.WindowRunKt"
     if (System.getProperty("os.name").startsWith("Mac")) jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")

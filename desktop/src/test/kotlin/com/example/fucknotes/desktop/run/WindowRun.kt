@@ -75,6 +75,7 @@ fun main(args: Array<String>) {
                 "again" -> run.again(root)
                 "typing" -> keepingClipboard { run.typing(root) }
                 "other" -> run.other(root)
+                "top" -> run.top()
             }
             run.quit()
         } catch (error: Throwable) {
@@ -429,5 +430,22 @@ private class WindowRun(private val output: Path) {
     }
 
     /** As if the red button had been pressed, without a pause after the last letter. */
+    /** The strip along the top answers a double-click like a title bar, and still moves the window. */
+    fun top() {
+        picture("top")
+        val before = window.bounds
+        fun wait(right: () -> Boolean): Boolean { repeat(60) { if (right()) return true; Thread.sleep(100) }; return false }
+        fun twice(x: Int, y: Int) { for (n in 0..1) { mouse(MouseEvent.MOUSE_MOVED, x, y, false); mouse(MouseEvent.MOUSE_PRESSED, x, y, true); mouse(MouseEvent.MOUSE_RELEASED, x, y, false); Thread.sleep(80) } }
+        twice(before.width * 3 / 4, 19)
+        check("a double-click on the top enlarges the window: $before to ${window.bounds}", wait { window.width > before.width && window.height > before.height })
+        Thread.sleep(1500)
+        twice(window.width * 3 / 4, 19)
+        check("another one takes it back: ${window.bounds}", wait { window.bounds == before })
+        Thread.sleep(800)
+        twice(before.width * 3 / 4, 200)
+        Thread.sleep(1200)
+        check("below the strip it does nothing", window.bounds == before)
+    }
+
     fun quit() = EventQueue.invokeLater { window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING)) }
 }
