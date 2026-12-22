@@ -15,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.example.fucknotes.desktop.Glyph
@@ -70,7 +71,11 @@ internal fun DocumentPane(session: NoteSession, host: DesktopDocumentHost, night
         val controller = rememberDocumentController(document, host, readOnly) { next ->
             if (!session.editLater(current.from) { it.with(next) }) reloads++
         }
-        LaunchedEffect(controller) { onController(controller) }
+        LaunchedEffect(controller) {
+            onController(controller)
+            // An empty page is there to be written on. One with words leaves the arrow keys to the list.
+            if (!readOnly && document.plainText().isBlank() && document.blocks.size <= 1) { withFrameNanos { }; controller.focusPage() }
+        }
         DisposableEffect(controller) {
             onDispose {
                 onController(null)

@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,11 +30,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -246,16 +250,26 @@ private fun SavedState(session: NoteSession) {
 private fun TitleField(session: NoteSession, modifier: Modifier) {
     val c = LocalColors.current
     val note by session.note.collectAsState()
-    var typed by remember { mutableStateOf<String?>(null) }
+    val field = remember(session) { TextFieldState(note.title) }
+    // Renamed elsewhere: in a dialog, or on another device.
+    LaunchedEffect(session, note.title) { session.note.value.title.let { if (it != field.text.toString()) field.setTextAndPlaceCursorAtEnd(it) } }
+    // Undo and redo do not pass through the transformation below.
+    LaunchedEffect(session) { snapshotFlow { field.text.toString() }.collect { text -> session.edit { it.copy(title = text) } } }
+    val written = remember(session) {
+        InputTransformation {
+            val text = toString().replace('\n', ' ')
+            if (text != toString()) replace(0, length, text)
+            if (text != originalText.toString()) session.edit { it.copy(title = text) }
+        }
+    }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     BasicTextField(
-        typed ?: note.title,
-        onValueChange = { next -> typed = next.replace('\n', ' '); session.edit { it.copy(title = typed.orEmpty()) } },
-        modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 120.dp).onFocusChanged { if (!it.isFocused) typed = null }.onPreviewKeyEvent {
+        field,
+        modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 120.dp).onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.Escape)) { focus.clearFocus(); true } else false
         }.semantics { contentDescription = "Title" },
-        singleLine = true, textStyle = Type.heading.copy(color = c.text), cursorBrush = SolidColor(c.accent),
-        decorationBox = { field -> Box { if ((typed ?: note.title).isEmpty()) Text("Untitled", style = Type.heading, color = c.faint); field() } },
+        inputTransformation = written, lineLimits = TextFieldLineLimits.SingleLine, textStyle = Type.heading.copy(color = c.text), cursorBrush = SolidColor(c.accent),
+        decorator = { shown -> Box { if (field.text.isEmpty()) Text("Untitled", style = Type.heading, color = c.faint); shown() } },
     )
     Spacer(Modifier.width(1.dp))
 }

@@ -59,7 +59,7 @@ internal class NoteSession(
             for (edit in signal) {
                 // Wait for a pause in the writing, but never leave much of it in memory alone.
                 withTimeoutOrNull(LONGEST_WAIT_MS) {
-                    while (withTimeoutOrNull(QUIET_MS) { signal.receive() } != null) { /* still writing */ }
+                    while (withTimeoutOrNull(QUIET_MS) { signal.receiveCatching().isSuccess } == true) { /* still writing */ }
                 }
                 while (!save()) delay(RETRY_MS)
             }

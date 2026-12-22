@@ -11,6 +11,7 @@ import com.example.fucknotes.desktop.files.writeDocument
 import com.example.fucknotes.desktop.dataDirectory
 import com.example.fucknotes.desktop.desktopJson
 import com.example.fucknotes.desktop.platform
+import com.example.fucknotes.desktop.rowsOf
 import com.example.fucknotes.sync.NoteDoc
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -35,6 +36,7 @@ import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -60,18 +62,22 @@ fun main(args: Array<String>) {
     val began = System.nanoTime()
     Runtime.getRuntime().addShutdownHook(thread(start = false) { if (args[0] == "write") check("quit saved the last letters", saved(root).any { it.title == "Window" && it.body.endsWith("last words") }) })
     thread(isDaemon = true) {
+        var working: WindowRun? = null
         try {
             val run = WindowRun(output)
+            working = run
             val work = ProcessHandle.current().info().totalCpuDuration().map { it.toMillis() }.orElse(-1)
             println("window up after ${(System.nanoTime() - began) / 1_000_000} ms, $work ms of work")
             when (args[0]) {
                 "write" -> keepingClipboard { run.write(root) }
                 "again" -> run.again(root)
+                "typing" -> keepingClipboard { run.typing(root) }
                 "other" -> run.other(root)
             }
             run.quit()
         } catch (error: Throwable) {
             error.printStackTrace()
+            runCatching { working?.picture("failed") }
             exitProcess(1)
         }
     }
@@ -112,6 +118,17 @@ private class WindowRun(private val output: Path) {
     private val window: JFrame = await("a window") { Window.getWindows().filterIsInstance<JFrame>().firstOrNull { it.isShowing } }
     private val layer: SkiaLayer = await("its canvas") { find<SkiaLayer>(window) }
     private val canvas: Component = layer.canvas
+
+    init {
+        // Another program that comes to the front takes the caret away, and letters sent then are lost.
+        // Somebody may be working at this computer, so a run says when it happened.
+        EventQueue.invokeLater {
+            window.addWindowFocusListener(object : WindowFocusListener {
+                override fun windowGainedFocus(event: WindowEvent) = println("        the window is in front")
+                override fun windowLostFocus(event: WindowEvent) = println("        another window came to the front")
+            })
+        }
+    }
 
     private fun <T : Any> await(what: String, seconds: Int = 180, look: () -> T?): T {
         val end = System.nanoTime() + seconds * 1_000_000_000L
@@ -202,11 +219,13 @@ private class WindowRun(private val output: Path) {
             override fun getTransferData(flavor: DataFlavor): Any = if (isDataFlavorSupported(flavor)) files else throw UnsupportedFlavorException(flavor)
         }
         EventQueue.invokeAndWait {
-            target.dragEnter(object : DropTargetDragEvent(target.dropTargetContext, at, DnDConstants.ACTION_COPY, DnDConstants.ACTION_COPY) {
+            val over = object : DropTargetDragEvent(target.dropTargetContext, at, DnDConstants.ACTION_COPY, DnDConstants.ACTION_COPY) {
                 override fun getTransferable() = dropped
                 override fun acceptDrag(action: Int) = Unit
                 override fun rejectDrag() = Unit
-            })
+            }
+            target.dragEnter(over)
+            target.dragOver(over)
             target.drop(object : DropTargetDropEvent(target.dropTargetContext, at, DnDConstants.ACTION_COPY, DnDConstants.ACTION_COPY) {
                 override fun getTransferable() = dropped
                 override fun acceptDrop(action: Int) = Unit
@@ -244,6 +263,7 @@ private class WindowRun(private val output: Path) {
         type("bold")
         key(KeyEvent.VK_B, command = true)
         key(KeyEvent.VK_ENTER)
+        picture("words")
         val sea = Files.write(output.resolve("sea.png"), coastPicture(600, 360)).toFile()
         drop(listOf(sea), Point(middle, 400))
         val made = await("the picture in the document") { saved(root).firstOrNull { it.type == "DOCUMENT" && it.media.size == 1 } }
@@ -303,6 +323,38 @@ private class WindowRun(private val output: Path) {
         Thread.sleep(800)
         click(middle, 330)
         type(" last words")
+    }
+
+    /**
+     * Commands that come right behind the letters, before the window has been drawn again: they have to
+     * work on what was written, not on what is to be seen.
+     */
+    private fun overtake(root: Path, before: String, words: (NoteDoc) -> String = NoteDoc::body) {
+        type("Tail of the line")
+        for (command in listOf("Select all", "Cut", "Paste")) menu("Edit", command)
+        Thread.sleep(1_500)
+        val note = saved(root).maxBy { it.createdAt }
+        check("a command overtakes no letter (${note.type})${words(note).let { if (it == before + "Tail of the line") "" else ", but it is “$it”" }}", words(note) == before + "Tail of the line")
+    }
+
+    /** Words written while a picture arrives and the note is on its way to the other devices. */
+    fun typing(root: Path) {
+        val sea = Files.write(output.resolve("sea.png"), coastPicture(600, 360)).toFile()
+        for (round in 1..4) {
+            menu("File", "New text note")
+            drop(listOf(sea), Point(window.width - (window.width - 520) / 2, 400))
+            await("the picture in the text note") { saved(root).filter { it.type == "TEXT" && it.media.size == 1 }.takeIf { it.size == round } }
+            val words = "Round $round: every letter of this line has to arrive."
+            // Some rounds without a breath, some with pauses long enough for the note to be saved and sent.
+            for (letter in words) { type(letter.toString()); if (round % 2 == 0) Thread.sleep(if (letter == ' ') 450L else 20L) }
+            Thread.sleep(2_000)
+            val last = saved(root).maxBy { it.createdAt }.body
+            check("round $round has every letter${if (last == words) "" else ", but it is “$last”"}", last == words)
+            if (last != words) picture("typing-$round")
+            overtake(root, words)
+        }
+        menu("File", "New checklist"); overtake(root, "") { rowsOf(it.checklistJson).joinToString("|") { row -> row.text } }
+        menu("File", "New document"); overtake(root, "")
     }
 
     fun again(root: Path) {

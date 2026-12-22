@@ -3,6 +3,8 @@ package com.example.fucknotes.desktop.files
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import com.example.fucknotes.desktop.digest
 import com.example.fucknotes.document.ui.PageLink
+import org.apache.fontbox.ttf.TTFParser
+import org.apache.pdfbox.io.RandomAccessReadBuffer
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDPageContentStream
@@ -282,7 +284,14 @@ private class PdfFonts(private val document: PDDocument) {
     private val fallback by lazy { PDType1Font(Standard14Fonts.FontName.HELVETICA) }
 
     private fun load(path: String): PDFont? = loaded.getOrPut(path) {
-        PdfFonts::class.java.getResourceAsStream(path)?.use { runCatching { PDType0Font.load(document, it, true) }.getOrNull() }
+        PdfFonts::class.java.getResourceAsStream(path)?.use {
+            runCatching {
+                // The page has decided on the shape of every letter. PDFBox would join some of them again,
+                // and into shapes that no longer say which letters they are.
+                val font = TTFParser().parse(RandomAccessReadBuffer(it)).apply { setEnableGsub(false) }
+                PDType0Font.load(document, font, true)
+            }.getOrNull()
+        }
     }
 
     /** The very font the page was drawn with, if the app ships it and PDF can hold that cut of it. */

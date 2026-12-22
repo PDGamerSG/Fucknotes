@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,7 +56,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,12 +218,31 @@ internal fun ChecklistEditor(session: NoteSession, assets: ReaderAssets, zoom: R
 private fun Line(list: ChecklistState, row: ChecklistRow, colors: SheetColors, zoom: Float, readOnly: Boolean) {
     val accent = LocalColors.current.accent
     val focus = remember { FocusRequester() }
-    var field by remember { mutableStateOf(TextFieldValue(row.text)) }
-    if (field.text != row.text) field = TextFieldValue(row.text, TextRange(field.selection.start.coerceAtMost(row.text.length)))
+    val field = remember { TextFieldState(row.text) }
+    fun kept() = list.rows.firstOrNull { it.id == row.id }?.text
+    // The line was changed from outside: by undo, a line joined to it, or another device.
+    LaunchedEffect(row.text) {
+        val text = kept()
+        if (text != null && text != field.text.toString()) field.edit {
+            val was = selection.start
+            replace(0, length, text)
+            selection = TextRange(was.coerceAtMost(length))
+        }
+    }
+    // Runs with the key itself. The list may keep something else, as when pasted lines become items.
+    val written = remember {
+        InputTransformation {
+            val text = toString()
+            if (text != originalText.toString()) {
+                list.type(row.id, text)
+                kept()?.let { if (it != text) replace(0, length, it) }
+            }
+        }
+    }
     LaunchedEffect(list.wanted) {
         val (id, at) = list.wanted ?: return@LaunchedEffect
         if (id != row.id) return@LaunchedEffect
-        field = field.copy(selection = TextRange(at.coerceAtMost(field.text.length)))
+        field.edit { selection = TextRange(at.coerceAtMost(length)) }
         focus.requestFocus()
         list.wanted = null
     }
@@ -259,11 +279,6 @@ private fun Line(list: ChecklistState, row: ChecklistRow, colors: SheetColors, z
         ) { if (row.checked) GlyphIcon(Glyph.CHECK, if (LocalColors.current.dark) Color.Black else Color.White, size = 13.dp) }
         BasicTextField(
             field,
-            onValueChange = { next ->
-                val typed = next.text != field.text
-                field = next
-                if (typed) list.type(row.id, next.text)
-            },
             Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || readOnly || event.isMetaPressed || event.isCtrlPressed) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -274,7 +289,7 @@ private fun Line(list: ChecklistState, row: ChecklistRow, colors: SheetColors, z
                     else -> false
                 }
             }.semantics { contentDescription = "Item" },
-            readOnly = readOnly, textStyle = style, cursorBrush = SolidColor(accent),
+            readOnly = readOnly, inputTransformation = written, textStyle = style, cursorBrush = SolidColor(accent),
         )
         if (!readOnly) Box(Modifier.alpha(if (hovered) 1f else 0f)) {
             Box(Modifier.size(24.dp).pressable(label = "Remove item") { list.remove(row.id) }.semantics { contentDescription = "Remove item" }, contentAlignment = Alignment.Center) {
