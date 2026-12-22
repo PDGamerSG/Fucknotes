@@ -13,13 +13,11 @@ import com.example.fucknotes.data.model.PageAppearance
 import com.example.fucknotes.data.model.PaperStyle
 import kotlinx.coroutines.flow.Flow
 
-private const val NOTE_FACTS = """id, title, type, checklistJson, folderId, colorArgb, paperStyle,
-    lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, pinned, archived,
-    locked, deletedAt, reminderAt, createdAt, updatedAt, position, appearance"""
-
-// Lists never draw vector ink and show only the first lines of a text. Keep the large columns out
-// of SQLite's sort buffers and out of the Compose state retained by the shelf.
-private const val LIST_COLUMNS = "$NOTE_FACTS, substr(body, 1, 400) AS body, '' AS drawingJson"
+// Lists never draw vector ink or lay out documents, and show only the first lines of a text. Keep
+// the large columns out of SQLite's sort buffers and out of the Compose state retained by the shelf.
+private const val LIST_COLUMNS = """id, title, substr(body, 1, 400) AS body, type, checklistJson, folderId,
+    colorArgb, paperStyle, lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated,
+    pinned, archived, locked, deletedAt, reminderAt, createdAt, updatedAt, position, appearance"""
 
 @Dao
 interface NoteDao {
@@ -32,9 +30,7 @@ interface NoteDao {
      */
     @Query(
         """
-        SELECT $NOTE_FACTS,
-          CASE WHEN :full THEN body ELSE substr(body, 1, 400) END AS body,
-          CASE WHEN :full THEN drawingJson ELSE '' END AS drawingJson
+        SELECT $LIST_COLUMNS
         FROM notes
         WHERE deletedAt IS NULL
           AND archived = :archived
@@ -55,9 +51,7 @@ interface NoteDao {
         filterFolder: Boolean,
         folderId: Long?,
         sort: String,
-        /** False for a list on screen: no ink, and only the beginning of the text. */
-        full: Boolean = true,
-    ): Flow<List<NoteEntity>>
+    ): Flow<List<ListedNote>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND locked = 1)")
     fun observeLocked(id: Long): Flow<Boolean>
@@ -75,8 +69,23 @@ interface NoteDao {
     @Query("UPDATE notes SET title = :title, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
     suspend fun rename(id: Long, title: String, now: Long)
 
+    /** The document editor writes only what it edits, so nothing else on the row is ever stale. */
+    @Query(
+        "UPDATE notes SET title = :title, body = :body, documentJson = :documentJson, appearance = :appearance, " +
+            "updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id"
+    )
+    suspend fun saveDocument(id: Long, title: String, body: String, documentJson: String, appearance: PageAppearance, now: Long)
+
+    /** The same for a document this build cannot read: its content stays exactly as it is. */
+    @Query("UPDATE notes SET title = :title, appearance = :appearance, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
+    suspend fun saveHeading(id: Long, title: String, appearance: PageAppearance, now: Long)
+
     @Query("SELECT title FROM notes WHERE id = :id AND deletedAt IS NULL")
     suspend fun tabTitle(id: Long): String?
+
+    /** What kind of editor a note needs, before any of its content is read. */
+    @Query("SELECT type FROM notes WHERE id = :id")
+    suspend fun typeOf(id: Long): NoteType?
 
     @Query("SELECT * FROM notes WHERE id = :id")
     fun observeNote(id: Long): Flow<NoteEntity?>
@@ -84,11 +93,16 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :id")
     suspend fun getNote(id: Long): NoteEntity?
 
-    /** Everything about a note but its ink, which can be megabytes and comes back empty here. */
-    @Query("SELECT $NOTE_FACTS, body, '' AS drawingJson FROM notes WHERE id = :id")
-    suspend fun noteWithoutInk(id: Long): NoteEntity?
+    @Query(
+        """
+        SELECT title, body, type, checklistJson, paperStyle, colorArgb, lineColorArgb, lineSpacingDp, pageFormat,
+          pageCount, pagesExplicitlyCreated, appearance
+        FROM notes WHERE id = :id
+        """
+    )
+    suspend fun contentOf(id: Long): NoteContent?
 
-    /** What an editor can change about a note. A null [ink] leaves the stored ink as it is. */
+    /** Stores a [NoteContent]. A null [ink] leaves the stored ink as it is. */
     @Query(
         """
         UPDATE notes SET title = :title, body = :body, type = :type, checklistJson = :checklistJson,
@@ -113,13 +127,13 @@ interface NoteDao {
         ORDER BY pinned DESC, updatedAt DESC
         """
     )
-    fun search(query: String): Flow<List<NoteEntity>>
+    fun search(query: String): Flow<List<ListedNote>>
 
     @Query("SELECT $LIST_COLUMNS FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
-    fun observeTrash(): Flow<List<NoteEntity>>
+    fun observeTrash(): Flow<List<ListedNote>>
 
     @Query("SELECT $LIST_COLUMNS FROM notes WHERE deletedAt IS NULL AND reminderAt IS NOT NULL")
-    suspend fun notesWithReminders(): List<NoteEntity>
+    suspend fun notesWithReminders(): List<ListedNote>
 
     @Query("SELECT * FROM notes")
     suspend fun allNotes(): List<NoteEntity>
@@ -286,7 +300,7 @@ interface TagDao {
         ORDER BY pinned DESC, updatedAt DESC
         """
     )
-    fun observeNotesForTag(tagId: Long): Flow<List<NoteEntity>>
+    fun observeNotesForTag(tagId: Long): Flow<List<ListedNote>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun link(ref: NoteTagCrossRef)
@@ -358,6 +372,13 @@ interface AttachmentDao {
 
     @Query("SELECT DISTINCT path FROM attachments WHERE path NOT IN (SELECT path FROM sync_blobs)")
     suspend fun unhashedPaths(): List<String>
+
+    /** The notes this shows on the first page of, whose cover it is part of. */
+    @Query("SELECT DISTINCT noteId FROM attachments WHERE path = :path AND (pageIndex = 0 OR pageIndex IS NULL)")
+    suspend fun coversWith(path: String): List<Long>
+
+    @Query("UPDATE attachments SET path = :to WHERE path = :from")
+    suspend fun movePath(from: String, to: String)
 
     @Query("SELECT EXISTS(SELECT 1 FROM attachments WHERE path = :path)")
     suspend fun referencesPath(path: String): Boolean

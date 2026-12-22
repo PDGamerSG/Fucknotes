@@ -1247,6 +1247,29 @@ class EditorViewModel(app: Application, private val noteId: Long) : AndroidViewM
             }
         }
 
+    /** Says so when a page has yet to come, and otherwise hands the title to [askWhere]. */
+    fun savePdf(askWhere: (String) -> Unit) = viewModelScope.launch {
+        saveNow()
+        val missing = exporter.stillDownloading(listOf(noteId))
+        if (missing != null) emit(missing) else askWhere(repo.getNote(noteId)?.title.orEmpty())
+    }
+
+    /** Writes the note as it is set to the place the user chose. */
+    fun writePdf(target: android.net.Uri) = viewModelScope.launch {
+        if (!_pdfProgress.compareAndSet(null, "Preparing PDF…")) return@launch
+        try {
+            saveNow()
+            val note = repo.getNote(noteId) ?: return@launch
+            exporter.savePdf(note, target, _state.value.darkReader, settings.settings.first().editablePdfExports) { _pdfProgress.value = it }
+            emit("Saved as PDF")
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            emit("The PDF was not saved: ${error.message}")
+        } finally {
+            _pdfProgress.value = null
+        }
+    }
+
     fun shareIntentFor(file: File, mime: String) = exporter.shareIntent(file, mime)
 
     fun shareAsText(onReady: (String) -> Unit) = viewModelScope.launch {

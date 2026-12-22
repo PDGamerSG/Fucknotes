@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -31,15 +30,16 @@ class FolderExporter(private val context: Context, private val exporter: NoteExp
             HomeExportMode.COMBINED -> {
                 // A single note is exported as the editor exports it, so its PDF opens back
                 // into an editable note; several notes share one plain document.
-                val file = if (notes.size == 1) {
-                    exporter.export(notes.first(), ExportFormat.PDF, darkStyle = dark(notes.first()), editable = editable, onProgress = onStage)
-                } else exporter.exportAll(notes, ExportFormat.PDF, onStage, dark)
-                try {
-                    onStage("Exporting PDF · saving file…")
-                    copyToDocument(file, destination)
-                } finally { file.delete() }
+                if (notes.size == 1) exporter.savePdf(notes.first(), destination, dark(notes.first()), editable, onStage)
+                else context.writingTo(destination) {
+                    val file = exporter.exportAll(notes, ExportFormat.PDF, onStage, dark)
+                    try {
+                        onStage("Exporting PDF · saving file…")
+                        context.copyToDocument(file, destination)
+                    } finally { file.delete() }
+                }
             }
-            HomeExportMode.ZIP -> {
+            HomeExportMode.ZIP -> context.writingTo(destination) {
                 val output = context.contentResolver.openOutputStream(destination, "wt")
                     ?: error("Cannot write to this location")
                 output.use { raw ->
@@ -84,7 +84,7 @@ class FolderExporter(private val context: Context, private val exporter: NoteExp
                         try {
                             val target = dir.createFile("application/pdf", parts.last())
                                 ?: error("Cannot save ${parts.last()}")
-                            copyToDocument(file, target.uri)
+                            context.copyToDocument(file, target.uri)
                         } finally { file.delete() }
                         onProgress(index + 1, notes.size)
                     }
@@ -95,12 +95,6 @@ class FolderExporter(private val context: Context, private val exporter: NoteExp
                 }
             }
         }
-    }
-
-    private fun copyToDocument(file: File, target: Uri) {
-        context.contentResolver.openOutputStream(target, "wt")?.use { output ->
-            file.inputStream().use { it.copyTo(output, 65536) }
-        } ?: error("Cannot write to this location")
     }
 
 }

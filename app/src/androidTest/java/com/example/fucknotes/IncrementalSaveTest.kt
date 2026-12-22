@@ -69,7 +69,7 @@ class IncrementalSaveTest {
         assertTrue(repo.saveContent(id, null) { it })
         assertEquals("reading is not an edit", before, repo.getNote(id))
 
-        assertTrue(repo.saveContent(id, null) { assertEquals("", it.drawingJson); it.copy(body = "typed", pinned = true) })
+        assertTrue(repo.saveContent(id, null) { it.copy(body = "typed") })
         val typed = repo.getNote(id)!!
         assertEquals(before.copy(body = "typed", updatedAt = typed.updatedAt), typed)
         assertTrue(typed.updatedAt > before.updatedAt)

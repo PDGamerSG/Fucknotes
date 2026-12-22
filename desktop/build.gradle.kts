@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -24,10 +25,16 @@ dependencies {
     implementation("org.jetbrains.compose.desktop:desktop-jvm:1.13.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.compose.material3:material3:1.13.0")
+    // Gives coroutines the window's own thread as Dispatchers.Main.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:${libs.versions.coroutines.get()}")
     implementation("com.github.javakeyring:java-keyring:1.0.4")
+    // Reads PDF files into notebooks, writes notes as PDF, and prints.
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(project(":sync", "fakes"))
+    testImplementation("org.jetbrains.compose.ui:ui-test-junit4:1.13.0")
     for (module in listOf("storage", "strokes", "nativeloader", "brush", "geometry")) {
         testImplementation("androidx.ink:ink-$module-jvm:1.1.0-alpha14")
     }
@@ -72,12 +79,23 @@ compose.desktop {
         if (System.getProperty("os.name").startsWith("Mac")) {
             jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
         }
+        buildTypes.release {
+            proguard { isEnabled.set(false) }
+            // The app runs once while it is packaged, and Java keeps the classes a start needs ready to
+            // use. That run needs a screen, which the machine that builds for Linux does not have.
+            // -PclassArchive=false leaves it out: the app then only starts slower.
+            if (!System.getProperty("os.name").startsWith("Linux") && providers.gradleProperty("classArchive").orNull != "false") aot { mode = AotMode.AppCdsPrebuild }
+        }
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Fucknotes"
-            packageVersion = "1.3.0"
-            description = "Read the notes synced from your phone or tablet"
+            packageVersion = "1.4.0"
+            description = "Notebooks, documents and notes on all your devices"
             modules("java.net.http", "jdk.httpserver", "jdk.security.auth", "jdk.crypto.ec", "jdk.unsupported")
+            // The app offers itself for these; what opens them by default stays as it is.
+            fileAssociation("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "Word document")
+            fileAssociation("text/markdown", "md", "Markdown text")
+            fileAssociation("application/pdf", "pdf", "PDF document")
             macOS {
                 bundleID = "com.example.fucknotes.desktop"
                 iconFile.set(project.file("icons/fucknotes.icns"))
@@ -88,11 +106,62 @@ compose.desktop {
     }
 }
 
+// The class archive is put into the app after the app was signed, and macOS calls an app whose seal does
+// not fit damaged. So it is sealed again, with the same rights.
+if (System.getProperty("os.name").startsWith("Mac")) tasks.matching { it.name == "createReleaseAotArchive" }.configureEach {
+    val bundle = layout.buildDirectory.dir("compose/binaries/main-release/app/Fucknotes.app").map { it.asFile.path }
+    doLast {
+        fun codesign(vararg words: String) {
+            val run = ProcessBuilder("codesign", *words, bundle.get()).redirectErrorStream(true).start()
+            val said = run.inputStream.bufferedReader().readText()
+            check(run.waitFor() == 0) { said }
+        }
+        codesign("--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags,runtime")
+        codesign("--verify", "--strict")
+    }
+}
+
 tasks.register<JavaExec>("screenshots") {
     group = "verification"
-    description = "Render the sample desktop library off-screen"
+    description = "Render the sample desktop library off-screen: -Pshots=<names, comma separated>"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "com.example.fucknotes.desktop.ScreenshotsKt"
     systemProperty("java.awt.headless", "true")
-    args(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    args(listOf(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath) + providers.gradleProperty("shots").orNull?.split(',').orEmpty())
 }
+
+tasks.register<JavaExec>("libraryBench") {
+    group = "verification"
+    description = "Time opening a large generated library: -Plibrary=<folder>"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.LibraryBenchKt"
+    args(providers.gradleProperty("library").orNull ?: layout.buildDirectory.dir("bench-library").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("windowRun") {
+    group = "verification"
+    description = "Work in the real window and look at what it saved: -Pphase=write, again, other, typing or keys"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.run.WindowRunKt"
+    if (System.getProperty("os.name").startsWith("Mac")) jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
+    args(providers.gradleProperty("phase").getOrElse("write"), layout.buildDirectory.dir("window-run").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("documentShots") {
+    group = "verification"
+    description = "Render the sample document's pages off-screen"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.document.DocumentShotsKt"
+    systemProperty("java.awt.headless", "true")
+    args(layout.buildDirectory.dir("document-shots").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("documentDemo") {
+    group = "application"
+    description = "Open the document editor alone with a sample document"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.fucknotes.desktop.document.DemoKt"
+}
+
+// Tests that forget to name a data folder must not reach the owner's own.
+tasks.test { environment("FUCKNOTES_DATA_DIR", temporaryDir.resolve("data").absolutePath) }

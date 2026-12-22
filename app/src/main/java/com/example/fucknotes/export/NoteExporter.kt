@@ -38,6 +38,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,6 +48,15 @@ enum class ExportFormat(val label: String, val extension: String, val mime: Stri
     IMAGE("Image (PNG)", "png", "image/png"),
     TEXT("Plain text", "txt", "text/plain"),
     MARKDOWN("Markdown", "md", "text/markdown"),
+    DOCX("Word (.docx)", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    HTML("Web page (.html)", "html", "text/html"),
+    ;
+
+    companion object {
+        /** Word and web files hold paragraphs and pictures, which only a document has. */
+        fun of(type: NoteType): List<ExportFormat> =
+            if (type == NoteType.DOCUMENT) listOf(PDF, DOCX, HTML, MARKDOWN, TEXT, IMAGE) else entries - DOCX - HTML
+    }
 }
 
 /** Renders notes to shareable files. Everything lands in `cacheDir/exports` behind a FileProvider. */
@@ -54,6 +64,8 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
 
     /** Shared across every export; creating one per page would reload the native renderer. */
     private val inkRenderer by lazy { CanvasStrokeRenderer.create() }
+
+    private val documents by lazy { DocumentExporter(context) }
 
     private val editableNotes by lazy { EditableNotes(context, repo, ServiceLocator.settings(context)) }
 
@@ -99,6 +111,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         onProgress: (String) -> Unit = {},
     ): File =
         withContext(Dispatchers.IO) {
+            if (format != ExportFormat.TEXT && format != ExportFormat.MARKDOWN) stillDownloading(listOf(note.id))?.let { throw IOException(it) }
             val attachments = attachmentsOf(note.id)
             when (format) {
                 ExportFormat.PDF -> exportPdf(mapOf(note.id to attachments), listOf(note), onProgress) { darkStyle }.also { file ->
@@ -116,10 +129,18 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 ExportFormat.IMAGE -> exportImage(note, attachments, darkStyle)
                 ExportFormat.TEXT -> exportText(listOf(note), markdown = false)
                 ExportFormat.MARKDOWN -> exportText(listOf(note), markdown = true)
+                ExportFormat.DOCX, ExportFormat.HTML -> outFile(note, format.extension).also { file ->
+                    try {
+                        if (format == ExportFormat.DOCX) documents.writeWord(note, file) else documents.writeHtml(note, file)
+                    } catch (error: Throwable) {
+                        file.delete()
+                        throw error
+                    }
+                }
             }
         }
 
-    /** The note as a PDF that can come back as a note: what Drive holds and what "Export as PDF" shares. */
+    /** The note as a PDF that can come back as a note: what Drive holds and what "Save as PDF" writes. */
     suspend fun exportEditablePdf(note: NoteEntity, darkStyle: Boolean = false): File =
         export(note, ExportFormat.PDF, darkStyle, editable = true)
 
@@ -131,12 +152,34 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         dark: (NoteEntity) -> Boolean = { false }): File =
         withContext(Dispatchers.IO) {
             require(notes.isNotEmpty()) { "There are no notes to export" }
+            stillDownloading(notes.map { it.id })?.let { throw IOException(it) }
             val attachments = notes.associate { it.id to attachmentsOf(it.id) }
             when (format) {
                 ExportFormat.PDF -> exportPdf(attachments, notes, onProgress, darkFor = dark)
                 ExportFormat.IMAGE -> exportImage(notes.first(), attachmentsOf(notes.first().id), dark(notes.first()))
                 ExportFormat.TEXT -> exportText(notes, markdown = false)
                 ExportFormat.MARKDOWN -> exportText(notes, markdown = true)
+                // One file of these holds one document.
+                ExportFormat.DOCX, ExportFormat.HTML -> export(notes.single(), format)
+            }
+        }
+
+    /**
+     * What to tell the user when something of these notes has yet to come from the account, or null.
+     * A saved file is a copy to keep or to hand on, so it may not quietly lack a page.
+     */
+    suspend fun stillDownloading(noteIds: List<Long>): String? =
+        com.example.fucknotes.sync.stillDownloading(noteIds.sumOf { repo.awaitedPictures(it) }, "device")
+
+    /** Writes the note as a PDF to a place the user chose. Nothing half written stays there. */
+    suspend fun savePdf(note: NoteEntity, target: Uri, darkStyle: Boolean, editable: Boolean, onProgress: (String) -> Unit) =
+        withContext(Dispatchers.IO) {
+            context.writingTo(target) {
+                val file = export(note, ExportFormat.PDF, darkStyle, editable, onProgress)
+                try {
+                    onProgress("Saving the file…")
+                    context.copyToDocument(file, target)
+                } finally { file.delete() }
             }
         }
 
@@ -145,14 +188,18 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
 
     // ---- text --------------------------------------------------------------
 
-    private fun exportText(notes: List<NoteEntity>, markdown: Boolean): File {
-        val text = notes.joinToString("\n\n---\n\n") { note -> renderText(note, markdown) }
+    private suspend fun exportText(notes: List<NoteEntity>, markdown: Boolean): File {
+        val text = notes.map { note -> renderText(note, markdown) }.joinToString("\n\n---\n\n")
         val file = outFile(notes.first(), if (markdown) "md" else "txt", notes.fileBaseName())
         file.writeText(text)
         return file
     }
 
-    private fun renderText(note: NoteEntity, markdown: Boolean): String = buildString {
+    private suspend fun renderText(note: NoteEntity, markdown: Boolean): String =
+        // A document says itself what stands on it, its heading included.
+        if (note.type == NoteType.DOCUMENT) (if (markdown) documents.markdown(note) else note.body) else renderNote(note, markdown)
+
+    private suspend fun renderNote(note: NoteEntity, markdown: Boolean): String = buildString {
         val title = note.title.ifBlank { "Untitled" }
         if (markdown) appendLine("# $title") else appendLine(title)
         appendLine()
@@ -166,7 +213,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 if (note.body.isNotBlank()) appendLine(note.body)
             }
 
-            NoteType.TEXT -> appendLine(note.body)
+            NoteType.TEXT, NoteType.DOCUMENT -> appendLine(note.body)
         }
         appendLine()
         appendLine("Updated ${stamp(note.updatedAt)}")
@@ -174,7 +221,13 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
 
     // ---- image -------------------------------------------------------------
 
-    private fun exportImage(note: NoteEntity, attachments: List<AttachmentEntity>, dark: Boolean): File {
+    private suspend fun exportImage(note: NoteEntity, attachments: List<AttachmentEntity>, dark: Boolean): File {
+        if (note.type == NoteType.DOCUMENT) return documents.firstPage(note, dark, PAGE_WIDTH).let { page ->
+            outFile(note, "png").also { file ->
+                file.outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                page.recycle()
+            }
+        }
         val spec = PageSpec.decode(note.pageFormat)
         val width = if (note.type == NoteType.NOTEBOOK) (spec.widthDp * PDF_PIXELS_PER_POINT).toInt() else PAGE_WIDTH
         val height = if (note.type == NoteType.NOTEBOOK) (spec.heightDp * PDF_PIXELS_PER_POINT).toInt() else PAGE_HEIGHT
@@ -201,6 +254,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         val document = PdfDocument()
         val work = File(context.cacheDir, "export-${java.util.UUID.randomUUID()}")
         val underlays = HashMap<Int, EditablePdf.Underlay>()
+        val links = HashMap<Int, List<EditablePdf.Link>>()
         try {
             var pageNumber = 1
             val job = kotlinx.coroutines.currentCoroutineContext()
@@ -262,6 +316,14 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                     return@forEachIndexed
                 }
 
+                if (note.type == NoteType.DOCUMENT) {
+                    pageNumber = documents.drawPdf(document, note, dark, pageNumber, links) { page, count ->
+                        job.ensureActive()
+                        onProgress("$prefix · page $page of $count…")
+                    }
+                    return@forEachIndexed
+                }
+
                 if (note.type == NoteType.TEXT || note.type == NoteType.CHECKLIST) {
                     pageNumber = drawTextNotePages(document, note, dark, pageNumber)
                     pageNumber = drawAttachmentPages(document, note, ownAttachments, dark, pageNumber)
@@ -282,6 +344,8 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 file.outputStream().buffered(65536).use { document.writeTo(it) }
                 job.ensureActive()
                 try {
+                    // A document whose links cannot be made clickable is still the whole document.
+                    runCatching { EditablePdf.link(file, links) }
                     EditablePdf.underlay(file, underlays)
                 } catch (unsupported: EditablePdf.UnsupportedPdfException) {
                     // This Android writes its PDFs differently: draw the pictures the long way.
@@ -402,19 +466,23 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 }
                 if (endLine == line && line < layout.lineCount) endLine++
 
+                // The next page starts with the next whole line, so the top of it may not show here too.
+                val pageBottom = PAGE_HEIGHT - MARGIN
+                val bottom = if (endLine < layout.lineCount) minOf(pageBottom, bodyTop + layout.getLineBottom(endLine - 1) - firstLineTop) else pageBottom
+
                 page.canvas.save()
                 page.canvas.clipRect(
                     MARGIN,
                     bodyTop,
                     PAGE_WIDTH - MARGIN,
-                    PAGE_HEIGHT - MARGIN,
+                    bottom,
                 )
                 page.canvas.translate(MARGIN, bodyTop - firstLineTop)
                 layout.draw(page.canvas)
                 page.canvas.restore()
 
                 page.canvas.save()
-                page.canvas.clipRect(MARGIN, bodyTop, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - MARGIN)
+                page.canvas.clipRect(MARGIN, bodyTop, PAGE_WIDTH - MARGIN, bottom)
                 val transform = android.graphics.Matrix().apply {
                     setScale(inkScale, inkScale)
                     postTranslate(MARGIN - inkLeft * inkScale, bodyTop - contentTop)

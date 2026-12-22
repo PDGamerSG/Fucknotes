@@ -19,7 +19,7 @@ import kotlin.math.ceil
  *
  * Each slide is painted onto a PDF page of the slide's own size, so the result is the same kind
  * of document a PDF import handles: the pages become image backgrounds with editable ink above
- * them, the first slide becomes the shelf preview, and "Export as PDF" gives the deck back.
+ * them, the first slide becomes the shelf preview, and "Save as PDF" gives the deck back.
  *
  * Only `.pptx` (Office Open XML) is supported; the old binary `.ppt` format has no reader here.
  */

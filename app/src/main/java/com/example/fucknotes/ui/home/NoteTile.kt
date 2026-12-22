@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Icon
@@ -48,7 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.ui.common.PaperPreview
 import com.example.fucknotes.ui.editor.ink.NightPalette
@@ -57,8 +59,11 @@ import com.example.fucknotes.ui.theme.Radii
 import com.example.fucknotes.ui.theme.brand
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import com.example.fucknotes.sync.Arrival
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 
 /**
  * A note as it appears on the shelf: the page itself, then its name underneath.
@@ -69,13 +74,15 @@ import androidx.compose.ui.platform.LocalContext
  */
 @Composable
 fun NoteTile(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     selected: Boolean,
     selectionMode: Boolean,
     hasImages: Boolean,
     hasAudio: Boolean,
     firstPageImagePath: String? = null,
+    /** Set only while something of the note has yet to come to this device. */
+    arrival: Arrival? = null,
     darkReader: Boolean = false,
     /** Tap, long press and hold-to-drag, supplied by the shelf so the tile stays a picture. */
     interaction: Modifier = Modifier,
@@ -146,12 +153,13 @@ fun NoteTile(
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    relativeStamp(note.updatedAt),
+                    noteCaption(note),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (hasImages) MetaIcon(Icons.Outlined.Image, "Has images")
                 if (hasAudio) MetaIcon(Icons.Outlined.Mic, "Has a recording")
+                arrival?.let { ArrivalMark(it) }
             }
         }
     }
@@ -165,7 +173,7 @@ fun NoteTile(
  */
 @Composable
 fun NotePagePreview(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     firstPageImagePath: String? = null,
     darkReader: Boolean = false,
@@ -180,7 +188,12 @@ fun NotePagePreview(
     BoxWithConstraints(modifier.clipToBounds()) {
         // Every note takes the same room on the shelf. The page is as wide as that room: a tall one
         // runs off the bottom and shows how it begins; a slide sits whole on a sheet of its paper.
-        val sheet = if (note.type == NoteType.NOTEBOOK) spec.widthDp / spec.heightDp else 0.707f
+        val sheet = when (note.type) {
+            NoteType.NOTEBOOK -> spec.widthDp / spec.heightDp
+            // Its page size is part of the document, which the shelf does not read; the picture has it.
+            NoteType.DOCUMENT -> cover?.let { it.width.toFloat() / it.height } ?: 0.707f
+            else -> 0.707f
+        }
         val whole = maxWidth / sheet <= maxHeight
         val corners = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
         if (whole) Box(Modifier.fillMaxSize().clip(corners).background(paper))
@@ -258,6 +271,19 @@ private fun TileBadge(icon: ImageVector, label: String) {
     }
 }
 
+/** Quiet, and gone once the whole note is here: a note without it opens offline. */
+@Composable
+internal fun ArrivalMark(arrival: Arrival) {
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = arrival.label },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        MetaIcon(Icons.Outlined.CloudDownload, "")
+        Text("${arrival.total - arrival.missing}/${arrival.total}", maxLines = 1,
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun MetaIcon(icon: ImageVector, label: String) {
     Icon(
@@ -275,5 +301,10 @@ private fun MetaIcon(icon: ImageVector, label: String) {
 private fun typeBadge(type: NoteType): ImageVector? = when (type) {
     NoteType.CHECKLIST -> Icons.Outlined.CheckBox
     NoteType.DRAWING -> Icons.Outlined.Brush
+    NoteType.DOCUMENT -> Icons.Outlined.Description
     NoteType.NOTEBOOK, NoteType.TEXT -> null
 }
+
+/** When it was last edited, led by what it is where the picture alone could be a typed note. */
+internal fun noteCaption(note: ListedNote): String =
+    if (note.type == NoteType.DOCUMENT) "Document · ${relativeStamp(note.updatedAt)}" else relativeStamp(note.updatedAt)

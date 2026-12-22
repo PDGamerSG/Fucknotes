@@ -56,6 +56,8 @@ data class NoteEntity(
     val position: Long = 0,
     /** Light or night colours for this note's pages; FOLLOW takes the app-wide setting. */
     val appearance: PageAppearance = PageAppearance.FOLLOW,
+    /** JSON `RichDocument` when [type] is DOCUMENT; its plain words are also in [body]. */
+    @ColumnInfo(defaultValue = "") val documentJson: String = "",
 )
 
 /** Which Drive file carries a note, and the state of that note when it was last uploaded. */

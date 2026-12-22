@@ -24,11 +24,11 @@ import com.example.fucknotes.ui.home.PageCovers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 
 /** The app's rows are authoritative locally; only this adapter needs to know about remote ids. */
@@ -78,7 +78,7 @@ class RoomLocalStore internal constructor(
             Kind.NOTE -> {
                 val note = notes.getNote(id) ?: return@writeTransaction null
                 val media = attachments.forNote(id).mapNotNull { attachment ->
-                    val blob = hashFile(attachment.path) ?: return@mapNotNull null
+                    val blob = db.mediaHash(attachment.path) ?: return@mapNotNull null
                     attachment.toMedia(blob.sha256)
                 }
                 LocalDoc(note.toDoc(uid, folderUid(note.folderId), tags.namesForNote(id), media),
@@ -102,8 +102,7 @@ class RoomLocalStore internal constructor(
             val next = doc.toEntity(old?.id ?: 0, folderId(doc.folderUid))
             val id = if (old == null) notes.insert(next) else old.id.also { notes.update(next) }
             val replacement = doc.media.map { ref ->
-                val file = findBlob(ref.sha256) ?: error("Missing media ${ref.sha256}")
-                ref.toAttachment(id, file.path)
+                ref.toAttachment(id, db.keepMediaPlace(context, ref.sha256, ref.extension).path)
             }
             val oldPaths = attachments.forNote(id).map { it.path }
             attachments.deleteForNote(id)
@@ -225,37 +224,64 @@ class RoomLocalStore internal constructor(
         db.invalidationTracker.createFlow("notes", "folders", "attachments", "note_tags", emitInitialState = false)
             .map { }
 
-    override suspend fun blob(ref: MediaRef): File? = db.writeTransaction { findBlob(ref.sha256) }
+    override suspend fun blob(ref: MediaRef): File? = db.writeTransaction { db.mediaFile(ref.sha256) }
 
-    override suspend fun addBlob(ref: MediaRef, file: File) = withContext(Dispatchers.IO) {
-        db.writeTransaction {
-            if (findBlob(ref.sha256) != null) {
-                file.delete()
-                return@writeTransaction
-            }
-            require(fileHash(file) == ref.sha256) { "Downloaded media failed its checksum" }
-            val extension = ref.extension.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,12}")) } ?: "bin"
-            val target = MediaStore.newFile(context, extension)
+    @Volatile private var lookedForLostFiles = false
+
+    override suspend fun missingBlobs(): List<String> {
+        if (!lookedForLostFiles) {
+            awaitLostFiles()
+            lookedForLostFiles = true
+        }
+        val elsewhere = sync.awaitedButHeld()
+        if (elsewhere.isNotEmpty()) db.writeTransaction {
+            elsewhere.distinctBy { it.awaited }.filter { File(it.held).isFile }.forEach { useInstead(it.awaited, it.held) }
+        }
+        return sync.awaitedBlobs()
+    }
+
+    /** A file that disappeared from the media folder is fetched again. Asked once, when the app starts. */
+    private suspend fun awaitLostFiles() = withContext(Dispatchers.IO) {
+        val folder = MediaStore.mediaDir(context)
+        val names = folder.list()?.toHashSet() ?: return@withContext
+        val lost = sync.heldPaths().filter { path ->
+            val file = File(path)
+            !(file.name in names && file.parentFile == folder) && !file.isFile
+        }
+        if (lost.isNotEmpty()) db.writeTransaction { lost.forEach { sync.setBlobSize(it, AWAITED) } }
+    }
+
+    override suspend fun syncedBlobs(): Set<String> = sync.syncedBlobs().toSet()
+
+    override suspend fun addBlob(sha256: String, file: File) = withContext(Dispatchers.IO) {
+        // Before the transaction: an editor's save must not wait for a long recording to be read.
+        if (fileHash(file) != sha256) throw WrongBytes(sha256)
+        val covers = db.writeTransaction {
+            // None: the note was changed or deleted while the file was on its way.
+            val places = sync.blobs(sha256).filter { it.size < 0 }.map { it.path }
+            val target = places.firstOrNull()?.let(::File) ?: return@writeTransaction emptyList()
             check(file.renameTo(target)) { "Cannot move downloaded media" }
-            sync.putBlob(SyncBlobEntity(target.path, ref.sha256, target.length()))
+            sync.setBlobSize(target.path, target.length())
+            places.drop(1).forEach { useInstead(it, target.path) }
+            attachments.coversWith(target.path)
         }
+        covers.forEach { PageCovers.invalidate(context, it) }
     }
 
-    private suspend fun findBlob(sha256: String): File? {
-        sync.blobs(sha256).firstOrNull { File(it.path).isFile }?.let { return File(it.path) }
-        // Existing media on an upgraded device is indexed lazily, only when it is needed.
-        for (path in attachments.unhashedPaths()) {
-            if (hashFile(path)?.sha256 == sha256) return File(path)
-        }
-        return null
+    private suspend fun useInstead(awaited: String, held: String) {
+        attachments.movePath(awaited, held)
+        sync.forgetBlob(awaited)
     }
 
-    private suspend fun hashFile(path: String): SyncBlobEntity? {
-        sync.blob(path)?.let { return it }
-        val file = File(path).takeIf { it.isFile } ?: return null
-        return withContext(Dispatchers.IO) {
-            SyncBlobEntity(path, fileHash(file), file.length())
-        }.also { sync.putBlob(it) }
+    val waiting: Flow<Map<Long, Arrival>> = db.observeWaiting()
+    val noteCount: Flow<Int> = sync.observeNoteCount().distinctUntilChanged()
+
+    /** What the notes take up on this device, their pictures and recordings included. */
+    suspend fun bytesUsed(): Long = withContext(Dispatchers.IO) {
+        val database = context.getDatabasePath(AppDatabase.NAME)
+        val files = database.parentFile?.listFiles { file -> file.name.startsWith(database.name) }.orEmpty().asList() +
+            MediaStore.mediaDir(context).listFiles().orEmpty()
+        files.sumOf { if (it.isFile) it.length() else 0 }
     }
 
     private suspend fun newIdentity(kind: Kind, id: Long): SyncItemEntity =
@@ -294,7 +320,7 @@ private fun FolderEntity.stamp() = "$updatedAt:$createdAt:$parentId:$colorArgb:$
 private fun NoteEntity.toDoc(uid: String, folderUid: String?, tags: List<String>, media: List<MediaRef>) =
     NoteDoc(uid, title, type.name, body, checklistJson, drawingJson, paperStyle.name, colorArgb,
         lineColorArgb, lineSpacingDp, pageFormat, pageCount, pagesExplicitlyCreated, appearance.name,
-        media, folderUid = folderUid, pinned = pinned, archived = archived, locked = locked, deletedAt = deletedAt,
+        media, documentJson, folderUid = folderUid, pinned = pinned, archived = archived, locked = locked, deletedAt = deletedAt,
         reminderAt = reminderAt, position = position, tags = tags, createdAt = createdAt, updatedAt = updatedAt)
 
 private fun NoteDoc.toEntity(id: Long, folderId: Long?) = NoteEntity(
@@ -304,7 +330,7 @@ private fun NoteDoc.toEntity(id: Long, folderId: Long?) = NoteEntity(
     lineSpacingDp = lineSpacingDp, pageFormat = pageFormat, pageCount = pageCount.coerceIn(1, MAX_NOTEBOOK_PAGES),
     pagesExplicitlyCreated = pagesExplicitlyCreated, pinned = pinned, archived = archived, locked = locked,
     deletedAt = deletedAt, reminderAt = reminderAt, createdAt = createdAt, updatedAt = updatedAt,
-    position = position, appearance = PageAppearance.fromStored(appearance),
+    position = position, appearance = PageAppearance.fromStored(appearance), documentJson = documentJson,
 )
 
 private fun AttachmentEntity.toMedia(hash: String) = MediaRef(
@@ -319,19 +345,6 @@ private fun MediaRef.toAttachment(id: Long, path: String) = AttachmentEntity(
 
 private inline fun <reified T : Enum<T>> enumOr(name: String, fallback: T): T =
     enumValues<T>().firstOrNull { it.name == name } ?: fallback
-
-private fun fileHash(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().buffered().use { input ->
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
 
 /** Recheck references under the writer lock, after the transaction removing them has committed. */
 internal suspend fun AppDatabase.pruneMedia(paths: Collection<String>) {

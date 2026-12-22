@@ -1,34 +1,34 @@
 package com.example.fucknotes.desktop
 
+import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 internal data class InkBatch(
     val x: FloatArray,
     val y: FloatArray,
     val seconds: FloatArray,
-    val pressure: FloatArray?,
-    val tilt: FloatArray?,
-    val orientation: FloatArray?,
-    val tool: Int,
-    val unitCm: Float,
-    val noiseSeed: Int,
-    val barrelTwist: FloatArray?,
-)
+    val pressure: FloatArray? = null,
+    val tilt: FloatArray? = null,
+    val orientation: FloatArray? = null,
+    val tool: Int = STYLUS,
+    val unitCm: Float = 0f,
+    val noiseSeed: Int = 0,
+    val barrelTwist: FloatArray? = null,
+) {
+    companion object { const val STYLUS = 3 }
+}
 
-/** Reads Ink's storage format on every desktop without depending on the Ink native runtime. */
+/** Reads and writes Ink's storage format on every desktop without the Ink native runtime. */
 internal object CodedInk {
     private const val MAX_BYTES = 16 * 1024 * 1024
     private const val MAX_POINTS = 1_000_000
+    private const val FINE_STEP = 1f / 1024
 
-    fun decode(inputs: String): InkBatch {
-        require(inputs.length <= MAX_BYTES * 2)
-        return GZIPInputStream(Base64.getDecoder().decode(inputs).inputStream()).use {
-            val bytes = it.readNBytes(MAX_BYTES + 1)
-            require(bytes.size <= MAX_BYTES)
-            decodeProto(bytes)
-        }
-    }
+    fun decode(inputs: String): InkBatch = decodeProto(unpack(inputs))
 
     fun decodeProto(bytes: ByteArray): InkBatch {
         val reader = Wire(bytes)
@@ -56,6 +56,120 @@ internal object CodedInk {
         val time = run(3) ?: FloatArray(0)
         require(y.size == x.size && time.size == x.size)
         return InkBatch(x, y, time, run(4), run(5), run(6), tool, unitCm, noiseSeed, run(11))
+    }
+
+    /** The batch in the form the Ink library stores it: a gzipped message, Base64 without line breaks. */
+    fun encode(batch: InkBatch): String = pack(encodeProto(batch))
+
+    fun encodeProto(batch: InkBatch): ByteArray = WireWriter().apply {
+        val extent = maxOf(spread(batch.x), spread(batch.y))
+        // A thousandth of a point is far below what a pen can place. The coarser step keeps the
+        // running sum of a stroke across a very large canvas inside the format's 32-bit integers.
+        val step = if (extent < 1_000_000f) FINE_STEP else 1f / 64
+        run(1, batch.x, step, batch.x.firstOrNull()?.onGrid(step) ?: 0f)
+        run(2, batch.y, step, batch.y.firstOrNull()?.onGrid(step) ?: 0f)
+        run(3, batch.seconds, 0.001f)
+        batch.pressure?.let { run(4, it, FINE_STEP) }
+        batch.tilt?.let { run(5, it, FINE_STEP) }
+        batch.orientation?.let { run(6, it, FINE_STEP) }
+        tag(7, 0); varint(batch.tool.toLong())
+        if (batch.unitCm > 0f) { tag(8, 5); fixed32(batch.unitCm.toRawBits()) }
+        if (batch.noiseSeed != 0) { tag(9, 5); fixed32(batch.noiseSeed) }
+        batch.barrelTwist?.let { run(11, it, FINE_STEP) }
+    }.toByteArray()
+
+    /**
+     * The same stroke somewhere else. Each axis is stored as whole steps from an offset, so only
+     * the two offsets are written anew: nothing is rounded a second time, however often a stroke
+     * is moved, and fields this build does not know stay as they are.
+     */
+    fun translate(inputs: String, dx: Float, dy: Float): String {
+        val bytes = unpack(inputs)
+        val reader = Wire(bytes)
+        val out = WireWriter()
+        // Only the last offset of an axis counts, even if a writer split the axis over messages.
+        val offsets = floatArrayOf(0f, 0f)
+        var start = 0
+        while (reader.hasNext) {
+            val tag = reader.tag()
+            if (tag != 10 && tag != 18) {
+                reader.skip(tag)
+                out.write(bytes, start, reader.position - start)
+            } else {
+                val axis = (tag ushr 3) - 1
+                val run = reader.message()
+                val kept = WireWriter()
+                while (run.hasNext) {
+                    val from = run.position
+                    val inner = run.tag()
+                    if (inner == 29) offsets[axis] = run.float() else {
+                        run.skip(inner)
+                        kept.write(bytes, from, run.position - from)
+                    }
+                }
+                kept.varint(29)
+                kept.fixed32((offsets[axis] + if (axis == 0) dx else dy).toRawBits())
+                out.varint(tag.toLong())
+                out.varint(kept.size().toLong())
+                kept.writeTo(out)
+            }
+            start = reader.position
+        }
+        return pack(out.toByteArray())
+    }
+
+    /** Where the encoder will put a coordinate, so a new stroke looks the same before and after saving. */
+    fun Float.onGrid(step: Float = FINE_STEP): Float = ((this / step).roundToLong() * step.toDouble()).toFloat()
+
+    private fun unpack(inputs: String): ByteArray {
+        require(inputs.length <= MAX_BYTES * 2)
+        return GZIPInputStream(Base64.getDecoder().decode(inputs).inputStream()).use {
+            it.readNBytes(MAX_BYTES + 1).also { bytes -> require(bytes.size <= MAX_BYTES) }
+        }
+    }
+
+    private fun pack(message: ByteArray): String {
+        val zipped = ByteArrayOutputStream(message.size / 2 + 32)
+        GZIPOutputStream(zipped).use { it.write(message) }
+        return Base64.getEncoder().encodeToString(zipped.toByteArray())
+    }
+
+    private fun spread(values: FloatArray) = if (values.isEmpty()) 0f else values.max() - values.min()
+
+    private class WireWriter : ByteArrayOutputStream() {
+        fun varint(value: Long) {
+            var n = value
+            while (n and 127.inv().toLong() != 0L) {
+                write((n.toInt() and 127) or 128)
+                n = n ushr 7
+            }
+            write(n.toInt())
+        }
+
+        fun tag(field: Int, type: Int) = varint(((field shl 3) or type).toLong())
+        fun fixed32(bits: Int) { for (shift in 0..24 step 8) write(bits ushr shift and 255) }
+
+        /** One axis: the change from point to point in whole [scale] steps, counted from [offset]. */
+        fun run(field: Int, values: FloatArray, scale: Float, offset: Float = 0f) {
+            val deltas = WireWriter()
+            var last = 0
+            for (value in values) {
+                val step = ((value.toDouble() - offset) / scale).roundToInt()
+                val delta = step - last
+                deltas.varint(((delta shl 1) xor (delta shr 31)).toLong() and 0xffffffffL)
+                last = step
+            }
+            val run = WireWriter()
+            run.tag(1, 2)
+            run.varint(deltas.size().toLong())
+            deltas.writeTo(run)
+            run.tag(2, 5)
+            run.fixed32(scale.toRawBits())
+            if (offset != 0f) { run.tag(3, 5); run.fixed32(offset.toRawBits()) }
+            tag(field, 2)
+            varint(run.size().toLong())
+            run.writeTo(this)
+        }
     }
 
     private class NumericRun {
@@ -98,6 +212,7 @@ internal object CodedInk {
 
     private class Wire(private val bytes: ByteArray, private var pos: Int = 0, private val end: Int = bytes.size) {
         val hasNext: Boolean get() = pos < end
+        val position: Int get() = pos
 
         private fun byte(): Int {
             require(pos < end) { "Truncated Ink message" }

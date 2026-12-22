@@ -9,10 +9,12 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.fucknotes.sync.MediaRef
 import com.example.fucknotes.sync.NoteDoc
+import org.jetbrains.skia.Paint
 import java.util.LinkedHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -137,7 +139,7 @@ internal class InkPage(
             if (inkBounds == null) original else original.union(inkBounds.inflate(36f))
         }
 
-    fun DrawScope.paint(view: Rect, zoom: Float, dark: Boolean, bitmaps: Map<String, ImageBitmap>) {
+    fun DrawScope.paint(view: Rect, zoom: Float, dark: Boolean, bitmaps: Map<String, ImageBitmap>, awaited: Set<String> = emptySet()) {
         val paper = if (dark) Color.Black else Color(doc.colorArgb.takeIf { it != 0 } ?: 0xffFFFFFF.toInt())
         val rule = if (dark) Color(0xff4A5566) else Color(doc.lineColorArgb.takeIf { it != 0 } ?: 0xffD5DBE4.toInt())
         if (notebook) {
@@ -153,27 +155,36 @@ internal class InkPage(
                     if (i > 0) drawLine(if (dark) Color(0xff2C323D) else Color(0xffD6DBE4),
                         sheet.topLeft, sheet.topRight, strokeWidth = 1f / zoom)
                 }
-                drawContent(visible, dark, bitmaps)
+                drawContent(visible, dark, bitmaps, awaited)
             }
         } else {
             drawRect(paper, view.topLeft, view.size)
             rules(doc, view, Offset.Zero, 0f, zoom, rule)
-            drawContent(view, dark, bitmaps)
+            drawContent(view, dark, bitmaps, awaited)
         }
     }
 
     fun DrawScope.paintAnnotation(view: Rect, dark: Boolean) {
-        for (stroke in strokes.visible(view)) drawPath(stroke.path, Color(if (dark) stroke.night else stroke.day))
+        val canvas = drawContext.canvas.nativeCanvas
+        Paint().use { paint ->
+            paint.isAntiAlias = true
+            for (stroke in strokes.visible(view)) {
+                paint.color = if (dark) stroke.night else stroke.day
+                canvas.drawPath(stroke.path, paint)
+            }
+        }
     }
 
-    private fun DrawScope.drawContent(view: Rect, dark: Boolean, bitmaps: Map<String, ImageBitmap>) {
+    private fun DrawScope.drawContent(view: Rect, dark: Boolean, bitmaps: Map<String, ImageBitmap>, awaited: Set<String>) {
         for ((ref, rect, clip) in images) {
-            val bitmap = bitmaps[ref.sha256] ?: continue
+            val bitmap = bitmaps[ref.sha256]
+            if (bitmap == null && ref.sha256 !in awaited) continue
             if (!view.overlaps(rect)) continue
             val visible = clip?.intersect(view) ?: view
             if (!visible.overlaps(rect)) continue
             clipRect(visible.left, visible.top, visible.right, visible.bottom) {
-                drawImage(bitmap, dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+                if (bitmap == null) awaitedPicture(rect, dark)
+                else drawImage(bitmap, dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
                     dstSize = IntSize(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1)),
                     colorFilter = if (dark) nightImage else null)
             }
@@ -182,11 +193,13 @@ internal class InkPage(
     }
 }
 
-internal fun DrawScope.rules(doc: NoteDoc, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) {
-    val style = doc.paperStyle
+internal fun DrawScope.rules(doc: NoteDoc, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) =
+    rules(doc.paperStyle, doc.lineSpacingDp, visible, origin, width, zoom, color)
+
+internal fun DrawScope.rules(style: String, spacing: Int, visible: Rect, origin: Offset, width: Float, zoom: Float, color: Color) {
     if (style !in listOf("LINED", "GRID", "DOTTED")) return
     val dot = style == "DOTTED"
-    var pitch = doc.lineSpacingDp.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(2f) ?: 24f
+    var pitch = spacing.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(2f) ?: 24f
     if (dot) {
         pitch *= 1.77f
         if (width > pitch) pitch = width / round(width / pitch)

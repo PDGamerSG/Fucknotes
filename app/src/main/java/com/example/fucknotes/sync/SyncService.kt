@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.net.URI
 
 internal const val SYNC_SIGN_IN_AGAIN = "Sign in again to keep syncing"
@@ -51,6 +52,7 @@ class SyncService internal constructor(
     private val engineFor: (LocalStore, RemoteStore, DeviceInfo) -> SyncSessionEngine = { store, remote, device ->
         SyncSessionEngine(SyncEngine(store, remote, device))
     },
+    private val finisher: SyncFinisher = FinishSyncJob.Scheduler(context),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val control = Mutex()
@@ -60,6 +62,8 @@ class SyncService internal constructor(
     private var session: Session? = null
     private var runner: Job? = null
     private var polling = false
+    /** The last pass after the app was left broke off for a reason that goes away by itself. */
+    private var lastPassBrokeOff = false
     private val commands = mutableListOf<Job>()
     private var observers: Job? = null
 
@@ -77,9 +81,16 @@ class SyncService internal constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
 
+    /** Pictures and recordings that notes on the shelf are waiting for, by note. */
+    val waiting = local.waiting
+    val noteCount = local.noteCount
+    /** What the notes take up on this device. */
+    suspend fun bytesUsed() = local.bytesUsed()
+
     fun activityStarted() {
         if (++startedActivities != 1) return
         scope.launch {
+            withContext(Dispatchers.IO) { finisher.drop() }
             control.withLock {
                 if (startedActivities == 0) return@withLock
                 // MainActivity can provide a debug backend before its first foreground callback.
@@ -97,12 +108,44 @@ class SyncService internal constructor(
                 stopWork()
                 val current = session ?: return@withLock
                 if (awaitingConsent || needsSignIn) return@withLock
-                runner = scope.launch {
-                    runWork { openNotes.flush() }
-                    runCommand { current.engine.syncOnce() }
-                }
+                startLastPass(current)
             }
         }
+    }
+
+    private fun startLastPass(current: Session) = scope.launch {
+        // Asked before anything runs: from here on the system may stop the process at any moment.
+        withContext(Dispatchers.IO) { finisher.ask() }
+        runWork { openNotes.flush() }
+        lastPassBrokeOff = true
+        runCommand {
+            try {
+                current.engine.syncOnce()
+                lastPassBrokeOff = false
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                lastPassBrokeOff = error.passes() && current.engine.status.value.mediaProblem.isEmpty()
+                throw error
+            }
+        }
+        if (!lastPassBrokeOff) withContext(Dispatchers.IO) { finisher.drop() }
+    }.also { runner = it }
+
+    /** Lost connections and a busy server do; a full Drive or an expired sign-in waits for the user. */
+    private fun Exception.passes() =
+        this is IOException && (this !is DriveRemote.HttpException || status == 429 || status >= 500)
+
+    /** Called by the system's scheduler. Returns true when it should ask again later. */
+    internal suspend fun finishInBackground(): Boolean {
+        val pass = control.withLock {
+            if (startedActivities > 0) return false
+            if (session == null) restoreSession()
+            val current = session ?: return false
+            if (awaitingConsent || needsSignIn) return false
+            runner?.takeIf { it.isActive } ?: startLastPass(current)
+        }
+        pass.join()
+        return lastPassBrokeOff && startedActivities == 0 && !needsSignIn
     }
 
     fun syncNow() = runManually { it.syncOnce() }
@@ -221,10 +264,16 @@ class SyncService internal constructor(
             val email = saved.email
             if (BuildConfig.DEBUG && debug != null) {
                 val remote = remoteFor(DriveRemote.Tokens { debug.token }, debug.url)
-                val account = withContext(Dispatchers.IO) { remote.account() }
-                require(account.email.isNotBlank()) { "Fake Drive did not return an account email" }
-                prepareOwner("debug:${debug.url}:${account.email}")
-                attach(remote, account.email, debug = true)
+                val owner = "debug:${debug.url}:"
+                val email = try {
+                    withContext(Dispatchers.IO) { remote.account() }.email
+                } catch (error: IOException) {
+                    // Without a network it is the account of last time, as with Google.
+                    saved.baseOwner.takeIf { it.startsWith(owner) }?.removePrefix(owner) ?: throw error
+                }
+                require(email.isNotBlank()) { "Fake Drive did not return an account email" }
+                prepareOwner(owner + email)
+                attach(remote, email, debug = true)
             } else if (email.isNotBlank()) {
                 prepareOwner("google:${email.lowercase()}")
                 attach(googleRemote(email), email)

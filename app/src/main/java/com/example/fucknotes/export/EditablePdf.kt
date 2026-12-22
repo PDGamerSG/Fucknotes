@@ -51,6 +51,39 @@ object EditablePdf {
         val pageHeight: Float, val load: () -> ByteArray,
     )
 
+    /** A place on a page that opens [address]; in points from the page's top left. */
+    class Link(val left: Float, val top: Float, val right: Float, val bottom: Float, val pageHeight: Float, val address: String)
+
+    /**
+     * Makes places on the given pages (counted from zero) lead to a web address, which Android's own
+     * writer has no way to do. The same rules as [underlay]: the page's drawing stays as it is, and
+     * the file is untouched if it is not as expected.
+     */
+    fun link(file: File, pages: Map<Int, List<Link>>) = revise(file, pages.filterValues { it.isNotEmpty() }) { page, links, objects ->
+        if ("/Annots" in page) throw UnsupportedPdfException("Page has annotations already")
+        val numbers = links.map { link ->
+            val box = String.format(java.util.Locale.ROOT, "%.2f %.2f %.2f %.2f", link.left, link.pageHeight - link.bottom, link.right, link.pageHeight - link.top)
+            objects.add { "<< /Type /Annot /Subtype /Link /Rect [$box] /Border [0 0 0] /A << /S /URI /URI (${literal(link.address)}) >> >>".toByteArray(Charsets.ISO_8859_1) }
+        }
+        val close = page.lastIndexOf(">>")
+        page.substring(0, close).trimEnd() + " /Annots [${numbers.joinToString(" ") { "$it 0 R" }}] >>"
+    }
+
+    /** An address as a PDF string: plain ASCII, with everything else as the percent codes a URL uses. */
+    private fun literal(address: String): String = buildString {
+        for (byte in address.toByteArray(Charsets.UTF_8)) when (val c = byte.toInt() and 0xFF) {
+            '('.code, ')'.code, '\\'.code -> append('\\').append(c.toChar())
+            in 33..126 -> append(c.toChar())
+            else -> append(String.format(java.util.Locale.ROOT, "%%%02X", c))
+        }
+    }
+
+    /** New objects of a revision: each gets its number at once and its bytes only when it is written. */
+    private class NewObjects(var next: Int) {
+        val all = ArrayList<Pair<Int, () -> ByteArray>>()
+        fun add(body: () -> ByteArray): Int = next++.also { all += it to body }
+    }
+
     /**
      * Puts a JPEG under each of the given pages (counted from zero) as it is, byte for byte.
      *
@@ -59,7 +92,33 @@ object EditablePdf {
      * alone and the picture is placed beneath it. The table at the end is written out whole, so
      * [embed] can still add its parts afterwards. The file is untouched if it is not as expected.
      */
-    fun underlay(file: File, pages: Map<Int, Underlay>) {
+    fun underlay(file: File, pages: Map<Int, Underlay>) = revise(file, pages) { page, under, objects ->
+        val image = objects.add {
+            val jpeg = under.load()
+            val out = ByteArrayOutputStream(jpeg.size + 256)
+            out.write(("<< /Type /XObject /Subtype /Image /Width ${under.pixelWidth} /Height ${under.pixelHeight}" +
+                " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.size} >>\nstream\n").toByteArray(Charsets.ISO_8859_1))
+            out.write(jpeg)
+            out.write("\nendstream".toByteArray(Charsets.ISO_8859_1))
+            out.toByteArray()
+        }
+        val place = with(under) { String.format(java.util.Locale.ROOT, "q %.3f 0 0 %.3f %.3f %.3f cm /FnUnder Do Q\n", width, height, x, pageHeight - y - height) }
+        val content = objects.add { "<< /Length ${place.length} >>\nstream\n${place}endstream".toByteArray(Charsets.ISO_8859_1) }
+        val contents = Regex("""/Contents\s+(\d+\s+0\s+R|\[[^]]*])""").find(page) ?: throw UnsupportedPdfException("Page has no contents")
+        val text = page.replaceRange(contents.range, "/Contents [$content 0 R ${contents.groupValues[1].trim('[', ']')}]")
+        val resources = Regex("""/Resources\s*<<""").find(text) ?: throw UnsupportedPdfException("Page has no resources of its own")
+        val open = resources.range.last - 1
+        val close = matchDict(text.toByteArray(Charsets.ISO_8859_1), open) ?: throw UnsupportedPdfException("Bad resources")
+        val pictures = Regex("""/XObject\s*<<""").find(text.substring(open, close))
+        if (pictures != null) StringBuilder(text).insert(open + pictures.range.last + 1, "/FnUnder $image 0 R ").toString()
+        else StringBuilder(text).insert(open + 2, "/XObject <</FnUnder $image 0 R>> ").toString()
+    }
+
+    /**
+     * Appends a new version of some pages. [rewrite] gets a page's dictionary and what is asked for
+     * it, and returns the new dictionary, with any object it needs added on the side.
+     */
+    private fun <T> revise(file: File, pages: Map<Int, T>, rewrite: (String, T, NewObjects) -> String) {
         if (pages.isEmpty()) return
         val length = file.length()
         val structure = Structure.of(file)
@@ -86,45 +145,32 @@ object EditablePdf {
             leaves
         }
         require(pages.keys.all { it in dicts.indices }) { "No such page" }
-        var next = structure.size
         // Every page is worked out before a byte is written.
-        val rewritten = pages.toSortedMap().map { (index, under) ->
-            val (number, page) = dicts[index]
-            val image = next++
-            val content = next++
-            val contents = Regex("""/Contents\s+(\d+\s+0\s+R|\[[^]]*])""").find(page) ?: throw UnsupportedPdfException("Page has no contents")
-            var text = page.replaceRange(contents.range, "/Contents [$content 0 R ${contents.groupValues[1].trim('[', ']')}]")
-            val resources = Regex("""/Resources\s*<<""").find(text) ?: throw UnsupportedPdfException("Page has no resources of its own")
-            val open = resources.range.last - 1
-            val bytes = text.toByteArray(Charsets.ISO_8859_1)
-            val close = matchDict(bytes, open) ?: throw UnsupportedPdfException("Bad resources")
-            val objects = Regex("""/XObject\s*<<""").find(text.substring(open, close))
-            text = if (objects != null) StringBuilder(text).insert(open + objects.range.last + 1, "/FnUnder $image 0 R ").toString()
-                else StringBuilder(text).insert(open + 2, "/XObject <</FnUnder $image 0 R>> ").toString()
-            Rewritten(number, text, image, content, under)
+        val objects = NewObjects(structure.size)
+        val rewritten = pages.toSortedMap().map { (index, wanted) ->
+            val before = objects.all.size
+            val dict = rewrite(dicts[index].second, wanted, objects)
+            Rewritten(dicts[index].first, dict, objects.all.subList(before, objects.all.size).toList())
         }
         try {
             java.io.FileOutputStream(file, true).buffered(65536).use { output ->
                 var position = length
                 fun write(bytes: ByteArray) { output.write(bytes); position += bytes.size }
                 fun ascii(text: String) = write(text.toByteArray(Charsets.ISO_8859_1))
+                fun put(number: Int, body: ByteArray) {
+                    offsets[number] = position
+                    ascii("$number 0 obj\n")
+                    write(body)
+                    ascii("\nendobj\n")
+                }
                 ascii("\n")
-                rewritten.forEach { r ->
-                    val jpeg = r.under.load()
-                    offsets[r.image] = position
-                    ascii("${r.image} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${r.under.pixelWidth} /Height ${r.under.pixelHeight}" +
-                        " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.size} >>\nstream\n")
-                    write(jpeg)
-                    ascii("\nendstream\nendobj\n")
-                    val place = with(r.under) { String.format(java.util.Locale.ROOT, "q %.3f 0 0 %.3f %.3f %.3f cm /FnUnder Do Q\n", width, height, x, pageHeight - y - height) }
-                    offsets[r.content] = position
-                    ascii("${r.content} 0 obj\n<< /Length ${place.length} >>\nstream\n${place}endstream\nendobj\n")
-                    offsets[r.page] = position
-                    ascii("${r.page} 0 obj\n${r.dict}\nendobj\n")
+                rewritten.forEach { page ->
+                    page.objects.forEach { (number, body) -> put(number, body()) }
+                    put(page.number, page.dict.toByteArray(Charsets.ISO_8859_1))
                 }
                 val table = position
-                ascii("xref\n0 $next\n0000000000 65535 f \n")
-                for (number in 1 until next) {
+                ascii("xref\n0 ${objects.next}\n0000000000 65535 f \n")
+                for (number in 1 until objects.next) {
                     val at = offsets[number]
                     ascii(if (at == null) "0000000000 65535 f \n" else String.format(java.util.Locale.ROOT, "%010d 00000 n \n", at))
                 }
@@ -132,7 +178,7 @@ object EditablePdf {
                     structure.info?.let { append(" /Info ").append(it) }
                     structure.id?.let { append(" /ID ").append(it) }
                 }
-                ascii("trailer\n<< /Size $next /Root ${structure.rootNumber} 0 R$extras >>\nstartxref\n$table\n%%EOF\n")
+                ascii("trailer\n<< /Size ${objects.next} /Root ${structure.rootNumber} 0 R$extras >>\nstartxref\n$table\n%%EOF\n")
             }
         } catch (error: Throwable) {
             java.io.RandomAccessFile(file, "rw").use { it.setLength(length) }
@@ -140,7 +186,7 @@ object EditablePdf {
         }
     }
 
-    private class Rewritten(val page: Int, val dict: String, val image: Int, val content: Int, val under: Underlay)
+    private class Rewritten(val number: Int, val dict: String, val objects: List<Pair<Int, () -> ByteArray>>)
     private val REFERENCE = Regex("""(\d+)\s+0\s+R""")
 
     fun hasPartMarker(file: File): Boolean = file.isFile && FileInputStream(file).use { copyAndProbe(it, null) }

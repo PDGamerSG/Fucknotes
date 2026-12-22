@@ -14,10 +14,13 @@ class DocumentImporter(private val context: Context, private val repo: NotesRepo
             ?: DocumentType.kindOf(runCatching { context.contentResolver.getType(uri) }.getOrNull(), uri.path)
     }
 
-    suspend fun import(uri: Uri, kind: Kind, folderId: Long?, onProgress: (String) -> Unit): Long {
+    /** [asDocument] matters for a Word file only: as pages to write on, or as text to edit. */
+    suspend fun import(uri: Uri, kind: Kind, folderId: Long?, asDocument: Boolean = false, onProgress: (String) -> Unit): Long {
         onProgress("Opening ${kind.label}…")
         return when (kind) {
-            Kind.DOCX -> DocxImporter(context, repo).import(uri, folderId, onProgress)
+            Kind.DOCX -> if (asDocument) DocumentFileImporter(context).import(uri, kind, folderId, onProgress)
+                else DocxImporter(context, repo).import(uri, folderId, onProgress)
+            Kind.MARKDOWN, Kind.HTML, Kind.TEXT -> DocumentFileImporter(context).import(uri, kind, folderId, onProgress)
             Kind.SLIDES -> PptxImporter(context, repo).import(uri, folderId, onProgress)
             Kind.PDF -> PdfImporter(context, repo).import(uri, folderId) { done, total ->
                 onProgress("Importing PDF page $done of $total…")

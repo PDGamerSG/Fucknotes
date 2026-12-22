@@ -1,22 +1,17 @@
 package com.example.fucknotes.desktop
 
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asSkiaPath
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Path
 import org.jetbrains.skia.Surface
 import org.junit.Assert.*
 import org.junit.Test
 import javax.imageio.ImageIO
 
-@OptIn(ExperimentalComposeUiApi::class)
 class InkRenderingTest {
     @Test
     fun highlighterCompositesOnceWhereTheSameStrokeCrossesItself() {
-        ImageComposeScene(1, 1).close()
         val stroke = StoredStroke(
             codedFixture(intArrayOf(12, 88, 88, 50, 50, 50), intArrayOf(45, 45, 17, 17, 73, 95), IntArray(6) { 90 }),
             "HIGHLIGHTER", 0xffffdf43.toInt(), 18f, 0.1f,
@@ -26,7 +21,7 @@ class InkRenderingTest {
             surface.canvas.clear(0xffffffff.toInt())
             Paint().use { paint ->
                 paint.color = stroke.day
-                surface.canvas.drawPath(stroke.path.asSkiaPath(), paint)
+                surface.canvas.drawPath(stroke.path, paint)
             }
             surface.makeImageSnapshot().use { image ->
                 image.encodeToData(EncodedImageFormat.PNG)!!.use { png ->
@@ -40,7 +35,6 @@ class InkRenderingTest {
 
     @Test
     fun largeLibraryPageQueriesKeepOnlyVisibleInkInDrawingOrder() {
-        ImageComposeScene(1, 1).close()
         val path = Path()
         val strokes = (0 until 7000).map { i ->
             val x = (i % 70) * 10f

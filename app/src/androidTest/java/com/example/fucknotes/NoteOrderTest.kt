@@ -23,7 +23,7 @@ class NoteOrderTest {
 
     @After fun cleanup() = db.close()
 
-    private suspend fun order() = repo.observeNotes(null, inFolderView = false, archived = false, sort = SortOrder.MANUAL)
+    private suspend fun order() = repo.observeShelf(null, inFolderView = false, archived = false, sort = SortOrder.MANUAL)
         .first().map { it.id }
 
     @Test fun notesKeepCreationOrderAndMoveOnlyWhenDropped() = runBlocking {

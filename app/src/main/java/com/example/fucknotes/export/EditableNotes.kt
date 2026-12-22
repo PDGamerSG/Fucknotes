@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.model.AttachmentType
+import com.example.fucknotes.data.model.NoteType
 import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.media.ImageParts
@@ -30,7 +31,9 @@ class EditableNotes(
             val parts = mutableListOf<EditablePdf.Part>()
             attachments.filter { it.type == AttachmentType.IMAGE }.forEachIndexed { index, attachment ->
                 coroutineContext.ensureActive()
-                val encoded = ImageParts.encode(File(attachment.path)) ?: return@forEachIndexed
+                val file = File(attachment.path)
+                val encoded = (if (note.type == NoteType.DOCUMENT) original(file, attachment.syncExtension) else ImageParts.encode(file))
+                    ?: return@forEachIndexed
                 val name = "image-${String.format(java.util.Locale.ROOT, "%04d", index + 1)}.${encoded.extension}"
                 parts += EditablePdf.Part(name, encoded.load)
                 images += NotePayload.ImageRef(
@@ -40,6 +43,7 @@ class EditableNotes(
                 )
             }
             val payload = NotePayload(
+                format = if (note.type == NoteType.DOCUMENT) NotePayload.FORMAT_VERSION else 1,
                 installId = settings.installId(),
                 sourceNoteId = note.id,
                 title = note.title,
@@ -47,6 +51,7 @@ class EditableNotes(
                 body = note.body,
                 checklistJson = note.checklistJson,
                 drawingJson = note.drawingJson,
+                documentJson = note.documentJson,
                 paperStyle = note.paperStyle.name,
                 colorArgb = note.colorArgb,
                 lineColorArgb = note.lineColorArgb,
@@ -63,6 +68,11 @@ class EditableNotes(
             )
             listOf(EditablePdf.Part(EditablePdf.PART_NOTE, payload.encode().toByteArray())) + parts
         }
+
+    /** A document finds its pictures by the hash of their bytes, so these may not be encoded again. */
+    private fun original(file: File, extension: String?): ImageParts.Encoded? = file.takeIf { it.isFile }?.let {
+        ImageParts.Encoded((extension ?: file.extension).filter(Char::isLetterOrDigit).ifEmpty { "bin" }) { file.readBytes() }
+    }
 
     /** Attaches the note to [pdf] in place. A PDF this code cannot update is left as it is. */
     suspend fun embedInto(pdf: File, note: NoteEntity, attachments: List<AttachmentEntity>): Boolean =

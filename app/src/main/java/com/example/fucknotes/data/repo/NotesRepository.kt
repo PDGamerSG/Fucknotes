@@ -3,13 +3,23 @@ package com.example.fucknotes.data.repo
 import com.example.fucknotes.data.db.AppDatabase
 import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.FolderEntity
+import com.example.fucknotes.data.db.ListedNote
+import com.example.fucknotes.data.db.NoteContent
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.db.writeTransaction
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.sync.Kind
+import com.example.fucknotes.sync.observeWaiting
 import com.example.fucknotes.sync.pruneMedia
 import com.example.fucknotes.sync.recordUserRemoval
+import com.example.fucknotes.data.document.DocumentRepository
+import com.example.fucknotes.data.document.MergePart
+import com.example.fucknotes.data.document.documentOfChecklist
+import com.example.fucknotes.data.document.documentOfWords
+import com.example.fucknotes.data.document.mergeDocuments
+import com.example.fucknotes.document.NewerDocument
 import com.example.fucknotes.data.ink.InkCodec
 import com.example.fucknotes.data.ink.InkStroke
 import com.example.fucknotes.data.ink.NotebookPageEdit
@@ -37,16 +47,14 @@ class NotesRepository(
     private val tags = db.tagDao()
     private val attachments = db.attachmentDao()
 
+    private val documents = DocumentRepository(db)
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     // ---- notes -------------------------------------------------------------
 
-    fun observeNotes(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
-        notes.observeNotes(archived, inFolderView, folderId, sort.name)
-
-    /** Display only. Always fetch full notes by id before exporting or editing. */
     fun observeShelf(folderId: Long?, inFolderView: Boolean, archived: Boolean, sort: SortOrder) =
-        notes.observeNotes(archived, inFolderView, folderId, sort.name, full = false)
+        notes.observeNotes(archived, inFolderView, folderId, sort.name)
 
     suspend fun tabTitle(id: Long) = notes.tabTitle(id)
 
@@ -59,6 +67,8 @@ class NotesRepository(
     fun observeNote(id: Long): Flow<NoteEntity?> = notes.observeNote(id)
 
     suspend fun getNote(id: Long): NoteEntity? = notes.getNote(id)
+
+    suspend fun typeOf(id: Long): NoteType? = notes.typeOf(id)
 
     suspend fun createImportedNotebook(
         title: String, folderId: Long?, page: PageSpec, backgrounds: List<AttachmentEntity>,
@@ -135,9 +145,9 @@ class NotesRepository(
             .sortedWith(compareBy({ it.folderId }, { it.title.lowercase() }, { it.id }))
     }
 
-    fun search(query: String): Flow<List<NoteEntity>> = notes.search(query.trim())
+    fun search(query: String): Flow<List<ListedNote>> = notes.search(query.trim())
 
-    fun observeTrash(): Flow<List<NoteEntity>> = notes.observeTrash()
+    fun observeTrash(): Flow<List<ListedNote>> = notes.observeTrash()
 
     fun countInFolder(folderId: Long?): Flow<Int> = notes.countInFolder(folderId)
 
@@ -209,8 +219,8 @@ class NotesRepository(
      * carries a new page, and nothing is written when nothing differs, so reading a note never
      * moves it on the shelf. False when the note is gone.
      */
-    suspend fun saveContent(id: Long, ink: String?, edit: (NoteEntity) -> NoteEntity): Boolean = db.writeTransaction {
-        val current = notes.noteWithoutInk(id) ?: return@writeTransaction false
+    suspend fun saveContent(id: Long, ink: String?, edit: (NoteContent) -> NoteContent): Boolean = db.writeTransaction {
+        val current = notes.contentOf(id) ?: return@writeTransaction false
         val next = edit(current)
         if (ink != null || next != current) notes.updateContent(
             id, next.title, next.body, next.type, next.checklistJson, ink, next.paperStyle, next.colorArgb,
@@ -260,8 +270,13 @@ class NotesRepository(
     suspend fun moveToFolder(ids: List<Long>, folderId: Long?) =
         notes.moveToFolder(ids, folderId, System.currentTimeMillis())
 
-    suspend fun setColor(ids: List<Long>, color: Int) =
+    suspend fun setColor(ids: List<Long>, color: Int) {
         notes.setColor(ids, color, System.currentTimeMillis())
+        // A document keeps its page colour with the rest of its page setup.
+        ids.filter { notes.typeOf(it) == NoteType.DOCUMENT }.forEach { id ->
+            notes.getNote(id)?.let { documents.setPageColor(it, color) }
+        }
+    }
 
     suspend fun setReminder(id: Long, at: Long?) =
         notes.setReminder(id, at, System.currentTimeMillis())
@@ -278,11 +293,15 @@ class NotesRepository(
         newId
     }
 
-    /** Concatenates several notes into one, in the order given. */
+    /**
+     * Concatenates several notes into one, in the order given. With a document among them the result
+     * is a document, so formatting and pictures are kept; otherwise it is a typed note.
+     */
     suspend fun merge(ids: List<Long>): Long? {
         if (ids.size < 2) return null
         val source = ids.mapNotNull { notes.getNote(it) }
         if (source.isEmpty()) return null
+        if (source.any { it.type == NoteType.DOCUMENT }) return mergeIntoDocument(source).also { trash(ids) }
         val now = System.currentTimeMillis()
         val body = source.joinToString("\n\n") { n ->
             buildString {
@@ -303,6 +322,19 @@ class NotesRepository(
         )
         trash(ids)
         return mergedId
+    }
+
+    private suspend fun mergeIntoDocument(source: List<NoteEntity>): Long {
+        val parts = source.map { note ->
+            MergePart(note.title, when (note.type) {
+                NoteType.DOCUMENT -> documents.read(note).also { if (it.problem != null) throw NewerDocument() }.document
+                NoteType.CHECKLIST -> documentOfChecklist(checklistOf(note))
+                NoteType.TEXT, NoteType.DRAWING, NoteType.NOTEBOOK -> documentOfWords(plainTextOf(note))
+            })
+        }
+        val id = documents.create(source.first().folderId, source.first().title.ifBlank { "Merged document" }, mergeDocuments(parts))
+        if (source.any { it.locked }) setLocked(listOf(id), true)
+        return id
     }
 
     // ---- shelf order -------------------------------------------------------
@@ -397,7 +429,7 @@ class NotesRepository(
 
     fun observeTagsForNote(noteId: Long): Flow<List<TagEntity>> = tags.observeTagsForNote(noteId)
 
-    fun observeNotesForTag(tagId: Long): Flow<List<NoteEntity>> = tags.observeNotesForTag(tagId)
+    fun observeNotesForTag(tagId: Long): Flow<List<ListedNote>> = tags.observeNotesForTag(tagId)
 
     private suspend fun touch(noteId: Long) = notes.touch(noteId, System.currentTimeMillis())
 
@@ -436,6 +468,12 @@ class NotesRepository(
         attachments.insert(attachment).also { touch(attachment.noteId) }
     }
 
+    /** How many pages and pictures of a note have yet to come from the account. */
+    suspend fun awaitedPictures(noteId: Long): Int = db.syncDao().awaitedIn(noteId)
+
+    /** The notes on the shelf that wait for some, with how far they are. */
+    fun observeWaiting(): Flow<Map<Long, Arrival>> = db.observeWaiting()
+
     suspend fun attachmentsForNote(noteId: Long): List<AttachmentEntity> = attachments.forNote(noteId)
 
     /** Commit the ink, page count and all backgrounds together, including imported PDF pages. */
@@ -445,11 +483,9 @@ class NotesRepository(
     ) {
         val count = edit.newCount(pageCount)
         val unused = db.writeTransaction {
-            val note = checkNotNull(notes.noteWithoutInk(noteId))
-            save(note.copy(
-                type = NoteType.NOTEBOOK, pageCount = count, pagesExplicitlyCreated = true,
-                pageFormat = page.encode(), drawingJson = drawingJson,
-            ))
+            check(saveContent(noteId, drawingJson) {
+                it.copy(type = NoteType.NOTEBOOK, pageCount = count, pagesExplicitlyCreated = true, pageFormat = page.encode())
+            })
             val removed = mutableSetOf<String>()
             val moved = attachments.forNote(noteId).mapNotNull { old ->
                 val next = edit.remap(old)
@@ -502,9 +538,11 @@ class NotesRepository(
 
     // ---- helpers -----------------------------------------------------------
 
-    fun checklistOf(note: NoteEntity): List<ChecklistItem> =
-        if (note.checklistJson.isBlank()) emptyList()
-        else runCatching { json.decodeFromString<List<ChecklistItem>>(note.checklistJson) }.getOrDefault(emptyList())
+    fun checklistOf(note: NoteEntity): List<ChecklistItem> = checklistOf(note.checklistJson)
+
+    private fun checklistOf(stored: String): List<ChecklistItem> =
+        if (stored.isBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<ChecklistItem>>(stored) }.getOrDefault(emptyList())
 
     fun encodeChecklist(items: List<ChecklistItem>): String = json.encodeToString(items)
 
@@ -512,11 +550,15 @@ class NotesRepository(
     fun inkOf(note: NoteEntity): List<InkStroke> = InkCodec.decode(note.drawingJson)
 
     /** Flattens any note type to searchable / exportable plain text. */
-    fun plainTextOf(note: NoteEntity): String = when (note.type) {
-        NoteType.TEXT -> note.body
-        NoteType.CHECKLIST -> checklistOf(note).joinToString("\n") {
+    fun plainTextOf(note: NoteEntity): String = plainText(note.type, note.body, note.checklistJson)
+
+    /** The first lines of a note, for the list it stands in. */
+    fun previewOf(note: ListedNote): String = plainText(note.type, note.body, note.checklistJson).take(240)
+
+    private fun plainText(type: NoteType, body: String, checklist: String): String = when (type) {
+        NoteType.CHECKLIST -> checklistOf(checklist).joinToString("\n") {
             (if (it.checked) "[x] " else "[ ] ") + it.text
         }
-        NoteType.DRAWING, NoteType.NOTEBOOK -> note.body
+        NoteType.TEXT, NoteType.DOCUMENT, NoteType.DRAWING, NoteType.NOTEBOOK -> body
     }
 }

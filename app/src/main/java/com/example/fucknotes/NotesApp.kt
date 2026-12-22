@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import com.example.fucknotes.data.backup.BackupManager
 import com.example.fucknotes.data.db.AppDatabase
+import com.example.fucknotes.data.document.DocumentRepository
 import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.data.repo.SettingsRepository
 import com.example.fucknotes.drive.DriveAuth
@@ -21,6 +22,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -30,11 +35,13 @@ import kotlinx.coroutines.launch
 object ServiceLocator {
 
     @Volatile private var repo: NotesRepository? = null
+    @Volatile private var documents: DocumentRepository? = null
     @Volatile private var settings: SettingsRepository? = null
     @Volatile private var backup: BackupManager? = null
     @Volatile private var drive: DriveSync? = null
     @Volatile private var localStore: RoomLocalStore? = null
     @Volatile private var sync: SyncService? = null
+    @Volatile private var awaitedMedia: StateFlow<Set<String>>? = null
     internal val openNotes = OpenNotes()
     private val persistence = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -48,10 +55,20 @@ object ServiceLocator {
             .also { sync = it }
     }
 
+    /** Paths of pictures and recordings that notes name and that have yet to come from the account. */
+    internal fun awaitedMedia(context: Context): StateFlow<Set<String>> = awaitedMedia ?: synchronized(this) {
+        awaitedMedia ?: AppDatabase.get(context).syncDao().observeAwaitedPaths().map { it.toSet() }
+            .stateIn(persistence, SharingStarted.WhileSubscribed(5_000), emptySet()).also { awaitedMedia = it }
+    }
+
     fun notes(context: Context): NotesRepository = repo ?: synchronized(this) {
         repo ?: NotesRepository(AppDatabase.get(context)) { gone ->
             com.example.fucknotes.ui.editor.ink.PageInkStore.forget(context.applicationContext, gone)
         }.also { repo = it }
+    }
+
+    fun documents(context: Context): DocumentRepository = documents ?: synchronized(this) {
+        documents ?: DocumentRepository(AppDatabase.get(context)).also { documents = it }
     }
 
     fun settings(context: Context): SettingsRepository = settings ?: synchronized(this) {

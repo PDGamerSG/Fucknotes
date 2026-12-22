@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Card
@@ -34,7 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.fucknotes.data.db.NoteEntity
+import com.example.fucknotes.data.db.ListedNote
 import com.example.fucknotes.data.model.NoteType
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -44,7 +45,7 @@ import java.util.Locale
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun NoteCard(
-    note: NoteEntity,
+    note: ListedNote,
     preview: String,
     tagNames: List<String>,
     selected: Boolean,
@@ -146,6 +147,7 @@ private fun badge(type: NoteType): ImageVector? = when (type) {
     NoteType.CHECKLIST -> Icons.Outlined.CheckBox
     NoteType.DRAWING -> Icons.Outlined.Brush
     NoteType.NOTEBOOK -> Icons.Outlined.MenuBook
+    NoteType.DOCUMENT -> Icons.Outlined.Description
     NoteType.TEXT -> null
 }
 

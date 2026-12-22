@@ -29,7 +29,7 @@ class SplitScreenMenuTest {
                     onAddImage = {},
                     onPageImages = null,
                     onExport = {},
-                    onExportPdf = {},
+                    onSavePdf = {},
                     onShareText = {},
                     onDuplicate = {},
                     onSplit = { selected++ },

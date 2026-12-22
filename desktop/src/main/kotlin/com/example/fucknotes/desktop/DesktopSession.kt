@@ -1,5 +1,6 @@
 package com.example.fucknotes.desktop
 
+import com.example.fucknotes.desktop.library.Library
 import com.example.fucknotes.sync.DeviceInfo
 import com.example.fucknotes.sync.DriveRemote
 import com.example.fucknotes.sync.RemoteStore
@@ -24,6 +25,8 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
+internal const val APP_VERSION = "1.4.0"
+
 internal val platform = System.getProperty("os.name").lowercase().let {
     when {
         it.startsWith("mac") -> "macos"
@@ -33,6 +36,7 @@ internal val platform = System.getProperty("os.name").lowercase().let {
 }
 
 internal fun dataDirectory(): Path {
+    if (rehearsing) return rehearsalData
     System.getenv("FUCKNOTES_DATA_DIR")?.takeIf { it.isNotBlank() }?.let { return Path.of(it).toAbsolutePath() }
     val home = Path.of(System.getProperty("user.home"))
     return when (platform) {
@@ -50,11 +54,14 @@ internal data class DesktopSession(
     val account: RemoteStore.Account,
     val device: DeviceInfo,
     val store: FileLocalStore,
-    val engine: SyncEngine,
+    /** Null for the library of somebody who has not signed in. */
+    val engine: SyncEngine?,
     val cache: Path,
     val saved: SavedAccount? = null,
     val tokens: GoogleTokens? = null,
-)
+) {
+    val library = Library(store)
+}
 
 internal class DesktopSessions(
     private val root: Path,
@@ -66,14 +73,17 @@ internal class DesktopSessions(
     private val fakeUrl = env("FUCKNOTES_SYNC_URL")?.takeIf { it.isNotBlank() }
     private val fakeToken = env("FUCKNOTES_SYNC_TOKEN")?.takeIf { it.isNotBlank() }
     private val accountPath = root.resolve("account.json")
+    /** Notes made before signing in. They join the first account that does. */
+    private val localLibrary = root.resolve("libraries").resolve("local")
     val testMode = fakeUrl != null && fakeToken != null
 
     suspend fun restore(): DesktopSession? = withContext(Dispatchers.IO) {
         if (testMode) {
             val remote = DriveRemote(DriveRemote.Tokens { checkNotNull(fakeToken) }, checkNotNull(fakeUrl))
             return@withContext open(RemoteStore.Account("", "Test Drive"), remote, "test-" + sha256(fakeUrl + fakeToken))
+                .also { joinLocal(it) }
         }
-        val saved = savedAccount() ?: return@withContext null
+        val saved = savedAccount() ?: return@withContext if (Files.isDirectory(localLibrary)) openLocal() else null
         val vault = RefreshVault(root, saved.email)
         val refresh = if (oauth != null) try {
             vault.read(saved.inKeyring)?.takeIf { it.isNotBlank() }
@@ -86,9 +96,27 @@ internal class DesktopSessions(
         } else null
         val tokens = tokens(saved, refresh)
         open(RemoteStore.Account(saved.email, saved.name), DriveRemote(tokens), accountKey(saved.email), saved, tokens)
+            .also { joinLocal(it) }
     }
 
-    suspend fun signIn(): DesktopSession = withContext(Dispatchers.IO) {
+    /** Works on this computer alone, with an empty library the first time. */
+    suspend fun openLocal(): DesktopSession = withContext(Dispatchers.IO) {
+        Files.createDirectories(localLibrary)
+        DesktopSession(RemoteStore.Account("", "This computer"), device(), FileLocalStore(localLibrary), null, localLibrary)
+    }
+
+    /**
+     * Brings the notes of the local library into the account's. Every note keeps its uid, so doing
+     * this again after a crash halfway adds nothing twice, and the local copy goes only at the end.
+     */
+    private suspend fun joinLocal(session: DesktopSession) {
+        if (!Files.isDirectory(localLibrary)) return
+        FileLocalStore(localLibrary).use { session.store.adopt(it) }
+        deleteTree(localLibrary)
+    }
+
+    /** [beforeJoin] runs once Google has agreed, and has to let go of the local library if it is open. */
+    suspend fun signIn(beforeJoin: suspend () -> Unit = {}): DesktopSession = withContext(Dispatchers.IO) {
         val previous = savedAccount()
         val (account, grant) = consent(previous?.email)
         val refresh = requireRefresh(grant)
@@ -98,6 +126,8 @@ internal class DesktopSessions(
         val tokens = tokens(saved, refresh, grant)
         val session = open(account, DriveRemote(tokens), accountKey(account.email), saved, tokens)
         writeAtomically(accountPath, desktopJson.encodeToString(saved))
+        beforeJoin()
+        joinLocal(session)
         session
     }
 
@@ -138,9 +168,13 @@ internal class DesktopSessions(
     }
 
     suspend fun removeCopies(session: DesktopSession) = withContext(Dispatchers.IO) {
-        if (!Files.exists(session.cache)) return@withContext
-        // walkFileTree does not follow symlinks out of the account's cache.
-        Files.walkFileTree(session.cache, object : SimpleFileVisitor<Path>() {
+        deleteTree(session.cache)
+    }
+
+    private fun deleteTree(folder: Path) {
+        if (!Files.exists(folder)) return
+        // walkFileTree does not follow symlinks out of the folder.
+        Files.walkFileTree(folder, object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 Files.delete(file)
                 return FileVisitResult.CONTINUE
@@ -152,7 +186,6 @@ internal class DesktopSessions(
                 return FileVisitResult.CONTINUE
             }
         })
-        Unit
     }
 
     private fun open(
@@ -162,6 +195,13 @@ internal class DesktopSessions(
         saved: SavedAccount? = null,
         tokens: GoogleTokens? = null,
     ): DesktopSession {
+        val device = device()
+        val cache = root.resolve("libraries").resolve(key)
+        val store = FileLocalStore(cache)
+        return DesktopSession(account, device, store, SyncEngine(store, remote, device), cache, saved, tokens)
+    }
+
+    private fun device(): DeviceInfo {
         Files.createDirectories(root)
         val idPath = root.resolve("device-id")
         val id = if (Files.isRegularFile(idPath)) Files.readString(idPath).trim() else UUID.randomUUID().toString().also {
@@ -169,10 +209,7 @@ internal class DesktopSessions(
         }
         val name = System.getenv("COMPUTERNAME") ?: System.getenv("HOSTNAME")
             ?: runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrDefault("Desktop")
-        val device = DeviceInfo(id, name, platform, appVersion = "1.3.0")
-        val cache = root.resolve("libraries").resolve(key)
-        val store = FileLocalStore(cache)
-        return DesktopSession(account, device, store, SyncEngine(store, remote, device, canWrite = false), cache, saved, tokens)
+        return DeviceInfo(id, name, platform, appVersion = APP_VERSION)
     }
 
     private fun accountKey(email: String) = sha256(email.trim().lowercase())

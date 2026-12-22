@@ -22,6 +22,14 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// The stand-ins the engine is tested with, for the desktop app's own tests against it.
+val fakes by configurations.creating
+val fakesJar by tasks.registering(Jar::class) {
+    archiveClassifier = "fakes"
+    from(sourceSets["test"].output)
+}
+artifacts.add(fakes.name, fakesJar)
+
 // A stand-in for Google Drive on this machine, for trying the apps against each other.
 tasks.register<JavaExec>("fakeDrive") {
     classpath = sourceSets["test"].runtimeClasspath

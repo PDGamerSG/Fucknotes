@@ -67,7 +67,7 @@ fun FolderTree(
             )
             AppMenu(menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
-                    text = { Text("Export PDFs") },
+                    text = { Text("Save as PDF") },
                     leadingIcon = { Icon(Icons.Outlined.FileDownload, null) },
                     onClick = { menu = false; onExport(folder) },
                 )

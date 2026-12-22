@@ -118,7 +118,12 @@ internal class GoogleOAuth(
             .timeout(Duration.ofSeconds(30)).header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
-        val reply = runInterruptible(Dispatchers.IO) { http.send(request, HttpResponse.BodyHandlers.ofString()) }
+        val reply = try {
+            runInterruptible(Dispatchers.IO) { http.send(request, HttpResponse.BodyHandlers.ofString()) }
+        } catch (error: java.io.IOException) {
+            // Timeouts and broken connections have types of their own here. They all mean being offline.
+            throw java.net.SocketException(error.message ?: "Google could not be reached.").apply { initCause(error) }
+        }
         if (reply.statusCode() !in 200..299) {
             val error = runCatching { desktopJson.decodeFromString<GoogleTokenError>(reply.body()).error }.getOrNull()
             if (grantType == "refresh_token" && error == "invalid_grant") {

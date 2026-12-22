@@ -81,6 +81,7 @@ class NoteRestorer(
         body = payload.body,
         checklistJson = payload.checklistJson,
         drawingJson = payload.drawingJson,
+        documentJson = payload.documentJson,
         paperStyle = runCatching { PaperStyle.valueOf(payload.paperStyle) }.getOrDefault(PaperStyle.PLAIN),
         colorArgb = payload.colorArgb,
         lineColorArgb = payload.lineColorArgb,

@@ -34,7 +34,7 @@ private abstract class SqlMigration(from: Int, to: Int) : Migration(from, to) {
         SyncItemEntity::class,
         SyncBlobEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -48,7 +48,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao
 
     companion object {
-        private const val NAME = "fucknotes.db"
+        internal const val NAME = "fucknotes.db"
 
         /**
          * Paper became a property of the note rather than of the app: a page carries the rule
@@ -146,9 +146,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Documents: a Word-style note keeps its own JSON next to the plain words in `body`. */
+        private val MIGRATION_9_10 = object : SqlMigration(9, 10) {
+            override fun migrateStatements(execute: (String) -> Unit) {
+                execute("ALTER TABLE notes ADD COLUMN documentJson TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         /** The migration between two adjacent versions, for the instrumentation tests. */
         fun migrationForTests(from: Int, to: Int): Migration =
-            listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .first { it.startVersion == from && it.endVersion == to }
 
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
@@ -173,6 +180,7 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_6_7)
                 .addMigrations(MIGRATION_7_8)
                 .addMigrations(MIGRATION_8_9)
+                .addMigrations(MIGRATION_9_10)
                 // Foreign keys drive the note -> tag/attachment cascades.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
     }

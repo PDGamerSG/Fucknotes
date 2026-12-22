@@ -40,11 +40,11 @@ jobs:
           choco install wixtoolset --version=3.14.1 --yes --no-progress
           "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin" >> $env:GITHUB_PATH
       - if: runner.os != 'Windows'
-        run: ./gradlew :desktop:test :desktop:package${{ matrix.format }}
+        run: ./gradlew :desktop:test :desktop:packageRelease${{ matrix.format }}
       - if: runner.os == 'Windows'
-        run: .\gradlew.bat :desktop:test :desktop:package${{ matrix.format }}
+        run: .\gradlew.bat :desktop:test :desktop:packageRelease${{ matrix.format }}
       - uses: actions/upload-artifact@v4
         with:
           name: fucknotes-${{ matrix.extension }}
-          path: desktop/build/compose/binaries/main/**/*.${{ matrix.extension }}
+          path: desktop/build/compose/binaries/main-release/**/*.${{ matrix.extension }}
           if-no-files-found: error

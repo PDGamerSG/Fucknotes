@@ -129,6 +129,11 @@ class MainActivity : FragmentActivity() {
                                 setIntent(Intent(this@MainActivity, MainActivity::class.java))
                             },
                         )
+                        document.wordFile?.let { file ->
+                            com.example.fucknotes.ui.document.ImportChoiceDialog(documentOpen::consumed) { asDocument ->
+                                documentOpen.openWord(file, asDocument)
+                            }
+                        }
                         val importError = document.error
                         val importProgress = document.progress
                         if (importError != null) {
