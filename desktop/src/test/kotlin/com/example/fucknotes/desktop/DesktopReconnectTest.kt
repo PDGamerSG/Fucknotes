@@ -90,7 +90,7 @@ class DesktopReconnectTest {
             assertTrue(runCatching { tokens.token(false) }.exceptionOrNull() is RemoteStore.SignInRequired)
             assertEquals("The poll loop waits for fresh consent", 1, refreshRequests.get())
             assertEquals(account, session.account)
-            assertEquals(listOf(note), session.store.index.value.notes)
+            assertEquals(note, session.store.load(com.example.fucknotes.sync.Kind.NOTE, note.uid)?.doc)
             assertEquals(bookkeeping, session.store.items())
 
             val mismatch = runCatching { sessions.reconnect(session) }.exceptionOrNull()
@@ -113,7 +113,7 @@ class DesktopReconnectTest {
             assertEquals(session.device.id, reopened.device.id)
             assertEquals(session.cache, reopened.cache)
             assertEquals(account, reopened.account)
-            assertEquals(listOf(note), reopened.store.index.value.notes)
+            assertEquals(note, reopened.store.load(com.example.fucknotes.sync.Kind.NOTE, note.uid)?.doc)
             assertEquals(bookkeeping, reopened.store.items())
             assertEquals("owner-refreshed", checkNotNull(reopened.tokens).token(false))
             assertEquals(2, refreshRequests.get())
