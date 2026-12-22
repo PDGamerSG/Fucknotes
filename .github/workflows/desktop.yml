@@ -43,8 +43,12 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install wixtoolset --version=3.14.1 --yes --no-progress
-          "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin" >> $env:GITHUB_PATH
+          # The runner usually has WiX already, and Chocolatey fails when it is asked for an older one.
+          $wix = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
+          if (-not (Test-Path "$wix\candle.exe")) { choco install wixtoolset --version=3.14.1 --yes --no-progress }
+          if (-not (Test-Path "$wix\candle.exe")) { throw "WiX 3.14 is not in $wix" }
+          $wix >> $env:GITHUB_PATH
+          exit 0
       - if: runner.os != 'Windows'
         run: ./gradlew :desktop:test :desktop:packageRelease${{ matrix.format }}
       - if: runner.os == 'Windows'
@@ -54,3 +58,9 @@ jobs:
           name: fucknotes-${{ matrix.extension }}
           path: desktop/build/compose/binaries/main-release/**/*.${{ matrix.extension }}
           if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.extension }}
+          path: desktop/build/test-results/test
+          if-no-files-found: ignore
