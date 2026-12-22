@@ -1,5 +1,6 @@
 package com.example.fucknotes
 
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -133,9 +134,12 @@ class OfflineNotebookTest {
         engine(before).syncOnce()
         // What 1.3.0 had: the note without the page, level with the version that has it, and never checked.
         val id = db.syncDao().itemByUid(Kind.NOTE.key, "pdf")!!.localId
-        db.openHelper.writableDatabase.execSQL("DELETE FROM attachments WHERE noteId = $id AND pageIndex = 1")
-        db.openHelper.writableDatabase.execSQL("DELETE FROM sync_items WHERE kind NOT IN ('note', 'folder')")
-        restart()
+        db.close()
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            assertEquals(1, it.delete("attachments", "noteId = $id AND pageIndex = 1", null))
+            assertEquals(1, it.delete("sync_items", "kind NOT IN ('note', 'folder')", null))
+        }
+        db = open()
 
         engine().syncOnce()
         val repo = NotesRepository(db)
