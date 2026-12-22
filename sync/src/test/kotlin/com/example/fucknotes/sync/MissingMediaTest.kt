@@ -100,6 +100,17 @@ class MissingMediaTest {
         assertEquals(3, tablet.has(note))
     }
 
+    @Test fun `a connection that ends without an answer counts as being offline`() = runBlocking {
+        val tablet = MemoryStore()
+        val engine = engine(tablet, "tablet")
+        drive.unreachable = true
+        assertThrows(java.net.SocketException::class.java) { runBlocking { engine.syncOnce() } }
+        assertEquals(SyncStatus.Phase.OFFLINE, engine.status.value.phase)
+        drive.unreachable = false
+        engine.syncOnce()
+        assertEquals(SyncStatus.Phase.IDLE, engine.status.value.phase)
+    }
+
     @Test fun `wrong bytes cost only their own page`() = runBlocking {
         val (_, note) = pdf(3)
         val name = "blob.${note.media[1].sha256}"

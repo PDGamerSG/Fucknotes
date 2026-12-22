@@ -42,10 +42,15 @@ internal fun drawAwaitedImage(canvas: Canvas, image: AttachmentEntity, page: Pag
     canvas.drawRect(box, paint)
     val size = minOf(16f, box.width() / 16f, box.height() / 5f)
     paint.textAlign = Paint.Align.CENTER
-    paint.color = ink or (0xB0 shl 24)
-    paint.textSize = size
-    canvas.drawText(AWAITED_TITLE, box.centerX(), box.centerY() - size * 0.2f, paint)
-    paint.color = ink or (0x80 shl 24)
-    paint.textSize = size * 0.75f
-    canvas.drawText(AWAITED_HINT, box.centerX(), box.centerY() + size * 1.1f, paint)
+    // A tall page is rarely seen whole, so it says so in its upper and in its lower half.
+    val places = if (box.height() > box.width()) listOf(0.2f, 0.7f) else listOf(0.5f)
+    for (place in places) {
+        val y = box.top + box.height() * place
+        paint.color = ink or (0xB0 shl 24)
+        paint.textSize = size
+        canvas.drawText(AWAITED_TITLE, box.centerX(), y - size * 0.2f, paint)
+        paint.color = ink or (0x80 shl 24)
+        paint.textSize = size * 0.75f
+        canvas.drawText(AWAITED_HINT, box.centerX(), y + size * 1.1f, paint)
+    }
 }

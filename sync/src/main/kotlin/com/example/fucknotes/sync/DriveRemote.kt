@@ -17,13 +17,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.net.URLEncoder
 import java.time.Instant
 import java.util.UUID
+import javax.net.ssl.SSLException
 
 /**
  * The account's hidden app folder in Google Drive, over the plain REST API.
@@ -145,8 +150,8 @@ class DriveRemote(
                 setFixedLengthStreamingMode(size)
             }
             connection.outputStream.use { out -> open().use { it.copyTo(out, 256 * 1024) } }
-            if (connection.responseCode !in 200..299) throw failure(connection)
-            file(connection.inputStream.use { it.readBytes() }.decodeToString())
+            if (connection.status() !in 200..299) throw failure(connection)
+            file(connection.answer().use { it.readBytes() }.decodeToString())
         }
     }
 
@@ -166,7 +171,7 @@ class DriveRemote(
     }
 
     private suspend fun <T> download(id: String, take: (InputStream) -> T): T = try {
-        call("GET", "$baseUrl/drive/v3/files/${enc(id)}?alt=media", timeout = UPLOAD_TIMEOUT_MS) { it.inputStream.use(take) }
+        call("GET", "$baseUrl/drive/v3/files/${enc(id)}?alt=media", timeout = UPLOAD_TIMEOUT_MS) { it.answer().use(take) }
     } catch (error: HttpException) {
         throw if (error.status == 404) RemoteStore.Missing(id) else error
     }
@@ -182,7 +187,7 @@ class DriveRemote(
     // ---- plumbing --------------------------------------------------------------------------------
 
     private suspend fun text(method: String, path: String, body: ByteArray? = null, type: String? = null): String =
-        call(method, baseUrl + path, body, type) { connection -> connection.inputStream.use { it.readBytes() }.decodeToString() }
+        call(method, baseUrl + path, body, type) { connection -> connection.answer().use { it.readBytes() }.decodeToString() }
 
     /** One request. A stale token is renewed once; a busy server is asked again a little later. */
     private suspend fun <T> call(
@@ -204,7 +209,7 @@ class DriveRemote(
                         connection.setFixedLengthStreamingMode(body.size)
                         connection.outputStream.use { it.write(body) }
                     }
-                    val status = connection.responseCode
+                    val status = connection.status()
                     connection.date.takeIf { it > 0 }?.let { clockOffset = it - System.currentTimeMillis() }
                     if (status !in 200..299) throw failure(connection)
                     take(connection)
@@ -218,6 +223,24 @@ class DriveRemote(
                 }
             }
         }
+    }
+
+    /**
+     * A connection that breaks off in the middle is told in many ways, some of them a bare IOException.
+     * It means the same as having no network, and must not be taken for a failing disk either.
+     */
+    private inline fun <T> online(block: () -> T): T = try {
+        block()
+    } catch (error: IOException) {
+        throw if (error is SocketException || error is SocketTimeoutException || error is UnknownHostException || error is SSLException) error
+        else SocketException(error.message ?: "The connection broke off").apply { initCause(error) }
+    }
+
+    private fun HttpURLConnection.status(): Int = online { responseCode }
+
+    private fun HttpURLConnection.answer(): InputStream = object : FilterInputStream(online { inputStream }) {
+        override fun read(): Int = online { `in`.read() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = online { `in`.read(b, off, len) }
     }
 
     private val HttpException.isTemporary: Boolean
@@ -234,7 +257,7 @@ class DriveRemote(
         }
 
     private fun failure(connection: HttpURLConnection): HttpException {
-        val status = connection.responseCode
+        val status = connection.status()
         val answer = connection.errorStream?.use { it.readBytes() }?.decodeToString().orEmpty()
         val error = runCatching { json.parseToJsonElement(answer).jsonObject["error"]!!.jsonObject }.getOrNull()
         val reason = runCatching { (error!!["errors"] as JsonArray).jsonArray[0].jsonObject["reason"]!!.jsonPrimitive.content }.getOrDefault("")
