@@ -470,19 +470,23 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 }
                 if (endLine == line && line < layout.lineCount) endLine++
 
+                // The next page starts with the next whole line, so the top of it may not show here too.
+                val pageBottom = PAGE_HEIGHT - MARGIN
+                val bottom = if (endLine < layout.lineCount) minOf(pageBottom, bodyTop + layout.getLineBottom(endLine - 1) - firstLineTop) else pageBottom
+
                 page.canvas.save()
                 page.canvas.clipRect(
                     MARGIN,
                     bodyTop,
                     PAGE_WIDTH - MARGIN,
-                    PAGE_HEIGHT - MARGIN,
+                    bottom,
                 )
                 page.canvas.translate(MARGIN, bodyTop - firstLineTop)
                 layout.draw(page.canvas)
                 page.canvas.restore()
 
                 page.canvas.save()
-                page.canvas.clipRect(MARGIN, bodyTop, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - MARGIN)
+                page.canvas.clipRect(MARGIN, bodyTop, PAGE_WIDTH - MARGIN, bottom)
                 val transform = android.graphics.Matrix().apply {
                     setScale(inkScale, inkScale)
                     postTranslate(MARGIN - inkLeft * inkScale, bodyTop - contentTop)
