@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.ui.components.relativeStamp
 import com.example.fucknotes.ui.theme.Radii
@@ -39,6 +40,7 @@ fun NoteRow(
     note: NoteEntity,
     preview: String,
     firstPageImagePath: String? = null,
+    arrival: Arrival? = null,
     darkReader: Boolean = false,
     selected: Boolean,
     /** Tap, long press and hold-to-drag, supplied by the shelf. */
@@ -95,6 +97,7 @@ fun NoteRow(
             }
         }
 
+        arrival?.let { ArrivalMark(it) }
         Text(
             noteCaption(note),
             style = MaterialTheme.typography.labelSmall,

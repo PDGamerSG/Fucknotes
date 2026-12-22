@@ -201,6 +201,8 @@ class DriveSync internal constructor(
                     is SyncPlanner.Action.Upload -> {
                         val entity = repo.getNote(action.noteId) ?: return@forEachIndexed
                         if (entity.locked || entity.deletedAt != null || entity.updatedAt != note?.updatedAt) return@forEachIndexed
+                        // A copy without some of its pages would replace a whole one. It goes up once they are here.
+                        if (repo.awaitedMedia(entity.id) > 0) return@forEachIndexed
                         // The file in Drive shows the note as it is set: black pages in dark mode.
                         val pdf = exporter.exportEditablePdf(
                             entity, entity.appearance.isDark(settings.settings.first().darkReader),

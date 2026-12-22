@@ -159,6 +159,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Finishes a sync that was still running when the app was left. -->
+        <service
+            android:name=".sync.FinishSyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -360,6 +360,13 @@ interface AttachmentDao {
     @Query("SELECT DISTINCT path FROM attachments WHERE path NOT IN (SELECT path FROM sync_blobs)")
     suspend fun unhashedPaths(): List<String>
 
+    /** The notes this shows on the first page of, whose cover it is part of. */
+    @Query("SELECT DISTINCT noteId FROM attachments WHERE path = :path AND (pageIndex = 0 OR pageIndex IS NULL)")
+    suspend fun coversWith(path: String): List<Long>
+
+    @Query("UPDATE attachments SET path = :to WHERE path = :from")
+    suspend fun movePath(from: String, to: String)
+
     @Query("SELECT EXISTS(SELECT 1 FROM attachments WHERE path = :path)")
     suspend fun referencesPath(path: String): Boolean
 

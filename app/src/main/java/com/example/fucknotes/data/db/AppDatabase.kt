@@ -48,7 +48,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao
 
     companion object {
-        private const val NAME = "fucknotes.db"
+        internal const val NAME = "fucknotes.db"
 
         /**
          * Paper became a property of the note rather than of the app: a page carries the rule

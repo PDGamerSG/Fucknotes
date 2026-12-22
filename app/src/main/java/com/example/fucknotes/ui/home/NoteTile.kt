@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
@@ -58,8 +59,11 @@ import com.example.fucknotes.ui.theme.Radii
 import com.example.fucknotes.ui.theme.brand
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import com.example.fucknotes.sync.Arrival
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 
 /**
  * A note as it appears on the shelf: the page itself, then its name underneath.
@@ -77,6 +81,8 @@ fun NoteTile(
     hasImages: Boolean,
     hasAudio: Boolean,
     firstPageImagePath: String? = null,
+    /** Set only while something of the note has yet to come to this device. */
+    arrival: Arrival? = null,
     darkReader: Boolean = false,
     /** Tap, long press and hold-to-drag, supplied by the shelf so the tile stays a picture. */
     interaction: Modifier = Modifier,
@@ -153,6 +159,7 @@ fun NoteTile(
                 )
                 if (hasImages) MetaIcon(Icons.Outlined.Image, "Has images")
                 if (hasAudio) MetaIcon(Icons.Outlined.Mic, "Has a recording")
+                arrival?.let { ArrivalMark(it) }
             }
         }
     }
@@ -261,6 +268,19 @@ private fun TileBadge(icon: ImageVector, label: String) {
             modifier = Modifier.size(12.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Quiet, and gone once the whole note is here: a note without it opens offline. */
+@Composable
+internal fun ArrivalMark(arrival: Arrival) {
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = arrival.label },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        MetaIcon(Icons.Outlined.CloudDownload, "")
+        Text("${arrival.total - arrival.missing}/${arrival.total}", maxLines = 1,
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

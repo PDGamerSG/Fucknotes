@@ -13,6 +13,7 @@ import com.example.fucknotes.data.db.AttachmentEntity
 import com.example.fucknotes.data.db.FolderEntity
 import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteMediaFlags
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.model.AttachmentType
 import com.example.fucknotes.data.model.LayoutMode
@@ -66,6 +67,8 @@ data class HomeUiState(
     val mediaByNote: Map<Long, NoteMediaFlags> = emptyMap(),
     /** First page image path, when a note has one (PDF imports use this for the shelf thumbnail). */
     val firstPageImageByNote: Map<Long, String> = emptyMap(),
+    /** Notes some of whose pictures or recordings are not on this device yet. */
+    val waiting: Map<Long, Arrival> = emptyMap(),
     /** Live note tally per folder id, for the rail's row counts. */
     val countByFolder: Map<Long?, Int> = emptyMap(),
     val loading: Boolean = true,
@@ -125,6 +128,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val mediaByNote: Map<Long, NoteMediaFlags>,
         val firstPageImageByNote: Map<Long, String>,
         val countByFolder: Map<Long?, Int>,
+        val waiting: Map<Long, Arrival>,
     )
 
     private val decorations = combine(
@@ -132,7 +136,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         repo.observeMediaFlags(),
         repo.observeFirstPageImages(),
         repo.observeFolderCounts(),
-    ) { labels, media, firstPageImages, counts ->
+        repo.observeWaiting(),
+    ) { labels, media, firstPageImages, counts, waiting ->
         Decorations(
             tagsByNote = labels.groupBy({ it.noteId }, { it.name }),
             mediaByNote = media.associateBy { it.noteId },
@@ -140,6 +145,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 .groupBy { it.noteId }
                 .mapValues { (_, images) -> images.first().path },
             countByFolder = counts,
+            waiting = waiting,
         )
     }
 
@@ -164,6 +170,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             mediaByNote = decor.mediaByNote,
             firstPageImageByNote = decor.firstPageImageByNote,
             countByFolder = decor.countByFolder,
+            waiting = decor.waiting,
             loading = false,
             progress = progress,
             busy = progress != null,
@@ -425,6 +432,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val notes = s.notes.filter { !selected || it.id in s.selection }
         return HomeExportTarget(if (notes.size == 1) notes.first().title.ifBlank { "Untitled" } else s.title,
             noteIds = notes.map { it.id })
+    }
+
+    /** A PDF may not lack a page, so this is said before the user is asked where it should go. */
+    fun whenDownloaded(target: HomeExportTarget, action: () -> Unit) = viewModelScope.launch {
+        val ids = target.folderId?.let { folder -> repo.notesInFolderTree(folder).map { it.id } } ?: target.noteIds
+        val missing = exporter.stillDownloading(ids)
+        if (missing != null) _message.value = missing else action()
     }
 
     fun saveExport(

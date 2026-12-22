@@ -266,7 +266,8 @@ private fun PageThumb(
 ) {
     val inkBitmap = rememberPageInk(allStrokes, strokes, index, page, darkReader, load)
     val inkPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
-    val images = com.example.fucknotes.ui.editor.ink.rememberPageImages(attachments, 512)
+    val awaited = com.example.fucknotes.ui.editor.ink.rememberAwaited(attachments)
+    val images = com.example.fucknotes.ui.editor.ink.rememberPageImages(attachments, 512, awaited)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.semantics { contentDescription = "Page ${index + 1}" },
@@ -306,7 +307,8 @@ private fun PageThumb(
                     native.clipRect(0f, 0f, size.width, size.height)
                     native.concat(transform)
                     attachments.forEach { image ->
-                        images[image.id]?.let { bitmap ->
+                        if (image.path in awaited) com.example.fucknotes.ui.editor.ink.drawAwaitedImage(native, image, page, darkReader = darkReader)
+                        else images[image.id]?.let { bitmap ->
                             com.example.fucknotes.ui.editor.ink.drawPageImage(native, image, bitmap, page, darkReader = darkReader)
                         }
                     }

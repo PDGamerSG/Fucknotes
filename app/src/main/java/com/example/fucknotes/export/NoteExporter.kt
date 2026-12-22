@@ -38,6 +38,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,6 +111,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         onProgress: (String) -> Unit = {},
     ): File =
         withContext(Dispatchers.IO) {
+            if (format != ExportFormat.TEXT && format != ExportFormat.MARKDOWN) stillDownloading(listOf(note.id))?.let { throw IOException(it) }
             val attachments = attachmentsOf(note.id)
             when (format) {
                 ExportFormat.PDF -> exportPdf(mapOf(note.id to attachments), listOf(note), onProgress) { darkStyle }.also { file ->
@@ -138,7 +140,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
             }
         }
 
-    /** The note as a PDF that can come back as a note: what Drive holds and what "Export as PDF" shares. */
+    /** The note as a PDF that can come back as a note: what Drive holds and what "Save as PDF" writes. */
     suspend fun exportEditablePdf(note: NoteEntity, darkStyle: Boolean = false): File =
         export(note, ExportFormat.PDF, darkStyle, editable = true)
 
@@ -150,6 +152,7 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
         dark: (NoteEntity) -> Boolean = { false }): File =
         withContext(Dispatchers.IO) {
             require(notes.isNotEmpty()) { "There are no notes to export" }
+            stillDownloading(notes.map { it.id })?.let { throw IOException(it) }
             val attachments = notes.associate { it.id to attachmentsOf(it.id) }
             when (format) {
                 ExportFormat.PDF -> exportPdf(attachments, notes, onProgress, darkFor = dark)
@@ -158,6 +161,29 @@ class NoteExporter(private val context: Context, private val repo: NotesReposito
                 ExportFormat.MARKDOWN -> exportText(notes, markdown = true)
                 // One file of these holds one document.
                 ExportFormat.DOCX, ExportFormat.HTML -> export(notes.single(), format)
+            }
+        }
+
+    /**
+     * What to tell the user when something of these notes has yet to come from the account, or null.
+     * A saved file is a copy to keep or to hand on, so it may not quietly lack a page.
+     */
+    suspend fun stillDownloading(noteIds: List<Long>): String? {
+        val awaited = noteIds.sumOf { repo.awaitedMedia(it) }
+        if (awaited == 0) return null
+        val what = if (awaited == 1) "One page or picture is" else "$awaited pages or pictures are"
+        return "$what still downloading. Try again when everything is on this device."
+    }
+
+    /** Writes the note as a PDF to a place the user chose. Nothing half written stays there. */
+    suspend fun savePdf(note: NoteEntity, target: Uri, darkStyle: Boolean, editable: Boolean, onProgress: (String) -> Unit) =
+        withContext(Dispatchers.IO) {
+            context.writingTo(target) {
+                val file = export(note, ExportFormat.PDF, darkStyle, editable, onProgress)
+                try {
+                    onProgress("Saving the file…")
+                    context.copyToDocument(file, target)
+                } finally { file.delete() }
             }
         }
 

@@ -24,6 +24,7 @@ import com.example.fucknotes.ui.home.PageCovers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -101,8 +102,7 @@ class RoomLocalStore internal constructor(
             val next = doc.toEntity(old?.id ?: 0, folderId(doc.folderUid))
             val id = if (old == null) notes.insert(next) else old.id.also { notes.update(next) }
             val replacement = doc.media.map { ref ->
-                val file = db.mediaFile(ref.sha256) ?: error("Missing media ${ref.sha256}")
-                ref.toAttachment(id, file.path)
+                ref.toAttachment(id, db.keepMediaPlace(context, ref.sha256, ref.extension).path)
             }
             val oldPaths = attachments.forNote(id).map { it.path }
             attachments.deleteForNote(id)
@@ -226,18 +226,62 @@ class RoomLocalStore internal constructor(
 
     override suspend fun blob(ref: MediaRef): File? = db.writeTransaction { db.mediaFile(ref.sha256) }
 
-    override suspend fun addBlob(ref: MediaRef, file: File) = withContext(Dispatchers.IO) {
-        db.writeTransaction {
-            if (db.mediaFile(ref.sha256) != null) {
-                file.delete()
-                return@writeTransaction
-            }
-            require(fileHash(file) == ref.sha256) { "Downloaded media failed its checksum" }
-            val extension = ref.extension.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,12}")) } ?: "bin"
-            val target = MediaStore.newFile(context, extension)
-            check(file.renameTo(target)) { "Cannot move downloaded media" }
-            sync.putBlob(SyncBlobEntity(target.path, ref.sha256, target.length()))
+    @Volatile private var lookedForLostFiles = false
+
+    override suspend fun missingBlobs(): List<String> {
+        if (!lookedForLostFiles) {
+            awaitLostFiles()
+            lookedForLostFiles = true
         }
+        val elsewhere = sync.awaitedButHeld()
+        if (elsewhere.isNotEmpty()) db.writeTransaction {
+            elsewhere.distinctBy { it.awaited }.filter { File(it.held).isFile }.forEach { useInstead(it.awaited, it.held) }
+        }
+        return sync.awaitedBlobs()
+    }
+
+    /** A file that disappeared from the media folder is fetched again. Asked once, when the app starts. */
+    private suspend fun awaitLostFiles() = withContext(Dispatchers.IO) {
+        val folder = MediaStore.mediaDir(context)
+        val names = folder.list()?.toHashSet() ?: return@withContext
+        val lost = sync.heldPaths().filter { path ->
+            val file = File(path)
+            !(file.name in names && file.parentFile == folder) && !file.isFile
+        }
+        if (lost.isNotEmpty()) db.writeTransaction { lost.forEach { sync.setBlobSize(it, AWAITED) } }
+    }
+
+    override suspend fun syncedBlobs(): Set<String> = sync.syncedBlobs().toSet()
+
+    override suspend fun addBlob(sha256: String, file: File) = withContext(Dispatchers.IO) {
+        // Before the transaction: an editor's save must not wait for a long recording to be read.
+        if (fileHash(file) != sha256) throw WrongBytes(sha256)
+        val covers = db.writeTransaction {
+            // None: the note was changed or deleted while the file was on its way.
+            val places = sync.blobs(sha256).filter { it.size < 0 }.map { it.path }
+            val target = places.firstOrNull()?.let(::File) ?: return@writeTransaction emptyList()
+            check(file.renameTo(target)) { "Cannot move downloaded media" }
+            sync.setBlobSize(target.path, target.length())
+            places.drop(1).forEach { useInstead(it, target.path) }
+            attachments.coversWith(target.path)
+        }
+        covers.forEach { PageCovers.invalidate(context, it) }
+    }
+
+    private suspend fun useInstead(awaited: String, held: String) {
+        attachments.movePath(awaited, held)
+        sync.forgetBlob(awaited)
+    }
+
+    val waiting: Flow<Map<Long, Arrival>> = db.observeWaiting()
+    val noteCount: Flow<Int> = sync.observeNoteCount().distinctUntilChanged()
+
+    /** What the notes take up on this device, their pictures and recordings included. */
+    suspend fun bytesUsed(): Long = withContext(Dispatchers.IO) {
+        val database = context.getDatabasePath(AppDatabase.NAME)
+        val files = database.parentFile?.listFiles { file -> file.name.startsWith(database.name) }.orEmpty().asList() +
+            MediaStore.mediaDir(context).listFiles().orEmpty()
+        files.sumOf { if (it.isFile) it.length() else 0 }
     }
 
     private suspend fun newIdentity(kind: Kind, id: Long): SyncItemEntity =

@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.example.fucknotes.document.DocumentCodec
@@ -57,6 +58,11 @@ internal class AndroidDocumentHost(
         if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) {
             { onTaken -> waiting = onTaken; launchCamera() }
         } else null
+
+    /** The words of a note come before its pictures; one that is on its way appears when it is here. */
+    override suspend fun loadImage(sha256: String, extension: String, maxPixels: Int): ImageBitmap? =
+        super.loadImage(sha256, extension, maxPixels)
+            ?: if (documents.awaitPicture(sha256)) super.loadImage(sha256, extension, maxPixels) else null
 
     fun picked(sources: List<Uri>) = viewModel.addPictures(sources, ::arrived)
     fun taken(photo: File) = viewModel.addPhoto(photo, ::arrived)

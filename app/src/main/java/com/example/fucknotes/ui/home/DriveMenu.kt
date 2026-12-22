@@ -44,6 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalConfiguration
+import com.example.fucknotes.sync.Arrival
+import com.example.fucknotes.sync.offlineLine
 import com.example.fucknotes.sync.DeviceInfo
 import com.example.fucknotes.sync.SYNC_SIGN_IN_AGAIN
 import com.example.fucknotes.sync.SyncService
@@ -66,7 +70,7 @@ fun DriveAction(service: SyncService) {
             else Icons.Outlined.CloudQueue, contentDescription = null)
         Spacer(Modifier.width(8.dp))
         Text(
-            if (email == null) "Sync" else status.label(),
+            if (email == null) "Sync" else status.label(service.waitingFor()),
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp),
         )
     }
@@ -105,7 +109,9 @@ internal fun SyncControls(service: SyncService, signIn: () -> Unit, onDevices: (
             Button(onClick = signIn) { Text("Continue with Google") }
         } else {
             Text(checkNotNull(email), style = MaterialTheme.typography.titleMedium)
-            Text(status.label(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val waiting = service.waitingFor()
+            Text(status.label(waiting), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OfflineLine(service, status, waiting)
             if (status.heldBack > 0) {
                 val count = status.heldBack
                 Text(
@@ -179,8 +185,32 @@ internal fun DevicesSheet(service: SyncService, onDismiss: () -> Unit) {
     }
 }
 
-private fun SyncStatus.label() = when (phase) {
-    SyncStatus.Phase.IDLE -> if (lastSyncAt > 0) "Up to date" else "Waiting to sync"
+@Composable
+private fun SyncService.waitingFor(): Map<Long, Arrival> =
+    remember(this) { waiting }.collectAsStateWithLifecycle(emptyMap()).value
+
+/** Whether everything opens without internet, said where the account is. */
+@Composable
+private fun OfflineLine(service: SyncService, status: SyncStatus, waiting: Map<Long, Arrival>) {
+    val notes by remember(service) { service.noteCount }.collectAsStateWithLifecycle(null)
+    val bytes by produceState<Long?>(null, service, waiting.isEmpty(), notes) { value = service.bytesUsed() }
+    val place = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+    Text(
+        offlineLine(notes ?: return, waiting.values, bytes, levelWithAccount = status.lastSyncAt > 0, place),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (status.mediaProblem.isNotEmpty()) {
+        Text(status.mediaProblem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+private fun SyncStatus.label(waiting: Map<Long, Arrival>) = when (phase) {
+    SyncStatus.Phase.IDLE -> when {
+        mediaProblem.isNotEmpty() -> "Device is full"
+        waiting.isNotEmpty() && lastSyncAt > 0 -> waiting.values.let { "Downloading ${it.sumOf(Arrival::here)} of ${it.sumOf(Arrival::total)}" }
+        lastSyncAt > 0 -> "Up to date"
+        else -> "Waiting to sync"
+    }
     SyncStatus.Phase.SYNCING -> if (total > 0) "Syncing $done of $total" else "Syncing"
     SyncStatus.Phase.OFFLINE -> "Offline. Changes will sync later"
     SyncStatus.Phase.SIGN_IN -> SYNC_SIGN_IN_AGAIN

@@ -18,10 +18,12 @@ import com.example.fucknotes.document.plainText
 import com.example.fucknotes.sync.fileHash
 import com.example.fucknotes.sync.mediaFile
 import com.example.fucknotes.sync.mediaHash
+import com.example.fucknotes.sync.mediaPlace
 import com.example.fucknotes.sync.pruneMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import java.io.File
@@ -106,6 +108,13 @@ class DocumentRepository(private val db: AppDatabase) {
     /** Where a picture is, whichever note brought it; null when it has not arrived on this device. */
     suspend fun pictureFile(sha256: String): File? = withContext(Dispatchers.IO) { db.mediaFile(sha256) }
 
+    /** Waits for a picture that the account still has to send. False when nothing here is waiting for it. */
+    suspend fun awaitPicture(sha256: String): Boolean {
+        val path = sync.blobs(sha256).firstOrNull { it.size < 0 }?.path ?: return false
+        sync.observeAwaitedPaths().first { path !in it }
+        return true
+    }
+
     /** Files a picture under a note and returns its name. [file] is taken over, or deleted if it was here before. */
     suspend fun addPicture(noteId: Long, file: File, extension: String): String {
         val hash = withContext(Dispatchers.IO) { fileHash(file) }
@@ -126,13 +135,13 @@ class DocumentRepository(private val db: AppDatabase) {
 
     /**
      * Every picture the document names gets a row of this note. One pasted from another note, or
-     * brought back by undo, has its bytes on the device but no row here yet.
+     * brought back by undo, has its bytes on the device, or on their way to it, but no row here yet.
      */
     private suspend fun link(noteId: Long, pictures: List<ImageBlock>) {
         if (pictures.isEmpty()) return
         val here = rowsByHash(noteId).keys
         pictures.filter { it.sha256 !in here }.forEach { picture ->
-            db.mediaFile(picture.sha256)?.let { attach(noteId, it, picture.extension) }
+            db.mediaPlace(picture.sha256)?.let { attach(noteId, it, picture.extension) }
         }
     }
 

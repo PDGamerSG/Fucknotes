@@ -7,7 +7,9 @@ import com.example.fucknotes.data.db.NoteEntity
 import com.example.fucknotes.data.db.NoteTagCrossRef
 import com.example.fucknotes.data.db.TagEntity
 import com.example.fucknotes.data.db.writeTransaction
+import com.example.fucknotes.sync.Arrival
 import com.example.fucknotes.sync.Kind
+import com.example.fucknotes.sync.observeWaiting
 import com.example.fucknotes.sync.pruneMedia
 import com.example.fucknotes.sync.recordUserRemoval
 import com.example.fucknotes.data.document.DocumentRepository
@@ -451,6 +453,12 @@ class NotesRepository(
     suspend fun addAttachment(attachment: AttachmentEntity): Long = db.writeTransaction {
         attachments.insert(attachment).also { touch(attachment.noteId) }
     }
+
+    /** How many pictures and recordings of a note have yet to come from the account. */
+    suspend fun awaitedMedia(noteId: Long): Int = db.syncDao().awaitedIn(noteId)
+
+    /** The notes on the shelf that wait for some, with how far they are. */
+    fun observeWaiting(): Flow<Map<Long, Arrival>> = db.observeWaiting()
 
     suspend fun attachmentsForNote(noteId: Long): List<AttachmentEntity> = attachments.forNote(noteId)
 
