@@ -107,15 +107,17 @@ class LibraryTest {
         val uid = library.create(NoteDraft("TEXT", "Full disk"))
         val session = checkNotNull(library.open(uid))
         val items = root.resolve("items")
-        val permissions = Files.getPosixFilePermissions(items)
-        Files.setPosixFilePermissions(items, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"))
+        // A file where the folder was refuses every save, on Windows too.
+        val aside = Files.move(items, root.resolve("items-aside"))
+        Files.createFile(items)
         try {
             session.edit { it.copy(body = "precious") }
             assertTrue(runCatching { session.flush() }.isFailure)
             assertNotNull(session.failure.value)
             assertTrue(session.busy)
         } finally {
-            Files.setPosixFilePermissions(items, permissions)
+            Files.delete(items)
+            Files.move(aside, items)
         }
         session.flush()
         assertNull(session.failure.value)

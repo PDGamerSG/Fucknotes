@@ -22,8 +22,8 @@ jobs:
             format: Dmg
             extension: dmg
           - runner: windows-latest
-            format: Msi
-            extension: msi
+            format: Exe
+            extension: exe
           - runner: ubuntu-latest
             format: Deb
             extension: deb
@@ -53,6 +53,36 @@ jobs:
         run: ./gradlew :desktop:test :desktop:packageRelease${{ matrix.format }}
       - if: runner.os == 'Windows'
         run: .\gradlew.bat :desktop:test :desktop:packageRelease${{ matrix.format }}
+      - if: runner.os == 'Windows'
+        name: Install it, start it and look at it
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem desktop/build/compose/binaries/main-release/exe/*.exe | Select-Object -First 1
+          $setup = Start-Process $installer.FullName -ArgumentList '/quiet', '/norestart' -PassThru
+          if (-not $setup.WaitForExit(180000)) { throw "The installer did not finish" }
+          if ($setup.ExitCode -ne 0) { throw "The installer ended with $($setup.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Fucknotes\Fucknotes.exe"
+          if (-not (Test-Path $app)) { throw "$app is missing" }
+          $links = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu", ([Environment]::GetFolderPath('Desktop')) -Recurse -Filter 'Fucknotes*.lnk'
+          $links.FullName
+          if ($links.Count -lt 2) { throw "The Start menu or the desktop has no shortcut" }
+          $env:FUCKNOTES_DATA_DIR = "$env:RUNNER_TEMP\fucknotes-look"
+          $run = Start-Process $app -PassThru
+          Start-Sleep 25
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$env:RUNNER_TEMP\window.png")
+          $windows = Get-Process Fucknotes -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'Fucknotes'
+          if (-not $windows) { throw "The installed app shows no window" }
+          Stop-Process -Name Fucknotes
+      - if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-window
+          path: ${{ runner.temp }}/window.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: fucknotes-${{ matrix.extension }}

@@ -87,7 +87,7 @@ compose.desktop {
             if (!System.getProperty("os.name").startsWith("Linux") && providers.gradleProperty("classArchive").orNull != "false") aot { mode = AotMode.AppCdsPrebuild }
         }
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Fucknotes"
             packageVersion = "1.4.0"
             description = "Notebooks, documents and notes on all your devices"
@@ -100,7 +100,15 @@ compose.desktop {
                 bundleID = "com.example.fucknotes.desktop"
                 iconFile.set(project.file("icons/fucknotes.icns"))
             }
-            windows { iconFile.set(project.file("icons/fucknotes.ico")) }
+            windows {
+                iconFile.set(project.file("icons/fucknotes.ico"))
+                // Installs for the signed-in person without asking for an administrator. A newer version
+                // replaces an older one because this id stays the same: never change it.
+                perUserInstall = true
+                upgradeUuid = "2ad2be98-3a68-498c-9319-fb46730214e8"
+                menu = true
+                shortcut = true
+            }
             linux { iconFile.set(project.file("icons/fucknotes.png")) }
         }
     }

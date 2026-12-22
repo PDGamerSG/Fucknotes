@@ -3,7 +3,7 @@
 ## Documents, desktop editing, offline and speed: 1.4.0, 2026-12-22
 
 Design: `docs/superpowers/specs/2026-12-22-documents-and-desktop-editing-design.md`. Numbers:
-`docs/performance.md`. Not pushed, tagged or released at the time of writing.
+`docs/performance.md`. Pushed on `feat/device-sync`; not merged into `main`.
 
 - `:document` holds the document model and the Word, HTML, Markdown and PDF work, in plain JVM code.
   `document-ui/src` and `document-ui/fonts` are source folders compiled into both apps, not a module:
@@ -20,7 +20,12 @@ Design: `docs/superpowers/specs/2026-12-22-documents-and-desktop-editing-design.
   upgraded.
 - Mac installer: `./gradlew :desktop:packageReleaseDmg`, from a checkout whose `local.properties` holds
   the Google client. The result is in `desktop/build/compose/binaries/main-release/`.
-- Not tried yet: Windows, real Google Drive with 1.4.0, printing, and speed on the real tablet. The
+- Windows installer: `.github/workflows/desktop.yml` builds `Fucknotes-<version>.exe` on every push to
+  `feat/device-sync`, installs it there, starts it and keeps a picture (`windows-window`). It can sign
+  in to Google only when the repository secrets `FUCKNOTES_GOOGLE_CLIENT_ID` and
+  `FUCKNOTES_GOOGLE_CLIENT_SECRET` are set. The installer is not signed, so Windows warns about it.
+- A drawing went from the Mac to the tablet through the real Google Drive with 1.4.0.
+- Not tried yet: a document through the real Drive, printing, and speed on the real tablet. The
   start-up profile was recorded before documents were merged (`tools-bench/record_profile.py`).
 
 ## Device sync and the desktop app: 1.3.0, 2026-12-22
@@ -35,7 +40,7 @@ Design and rules: `docs/superpowers/specs/2026-12-21-device-sync-design.md`. In 
   through `recordUserRemoval`; never delete note rows another way.
 - `:desktop` is a Compose Desktop app with its own ink decoder and renderer, because androidx.ink
   has no Windows library. It was view-only in 1.3.0 and edits everything since 1.4.0 (next section).
-  `.github/workflows/desktop.yml` builds Windows and Linux; it has not been run yet.
+  `.github/workflows/desktop.yml` builds Mac, Windows and Linux.
 - Private use: the Google project (`scenic-reason-518418-j7`) stays in Testing mode with the owner's
   account as test user, so Google ends each sign-in after seven days. Desktop client id and secret
   are in the gitignored `local.properties` (`google.desktop.clientId`, `google.desktop.clientSecret`).
