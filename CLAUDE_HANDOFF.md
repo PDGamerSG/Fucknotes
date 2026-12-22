@@ -1,5 +1,28 @@
 # Claude handoff: Fucknotes editor and tablet work
 
+## Documents, desktop editing, offline and speed: 1.4.0, 2026-12-22
+
+Design: `docs/superpowers/specs/2026-12-22-documents-and-desktop-editing-design.md`. Numbers:
+`docs/performance.md`. Not pushed, tagged or released at the time of writing.
+
+- `:document` holds the document model and the Word, HTML, Markdown and PDF work, in plain JVM code.
+  `document-ui/src` and `document-ui/fonts` are source folders compiled into both apps, not a module:
+  code there may use only APIs found in both Compose 1.9 (Android) and Compose Desktop 1.13.
+- Toolbar and page meet only through `DocumentController`, `DocumentCommand`, `DocumentHost` and
+  `DocumentFonts`.
+- A document is stored in `NoteDoc.documentJson`. The field is left out of every other note, so their
+  hashes stay those of 1.3.0; `DocumentNoteTest` pins one. 1.3.0 devices cannot open a document.
+- Android lists read rows without ink or document (`ListedNote`). Never store such a row as a whole
+  note: that would erase its content. The types prevent it, and `DocumentDataTest` covers it.
+- The desktop writes to Drive now. Tests and the packaging run use their own data folder; never point
+  either at `~/Library/Application Support/Fucknotes`.
+- `InkRuntime.java` calls an internal step of androidx.ink 1.0.0. Check `StoredInkTest` when ink is
+  upgraded.
+- Mac installer: `./gradlew :desktop:packageReleaseDmg`, from a checkout whose `local.properties` holds
+  the Google client. The result is in `desktop/build/compose/binaries/main-release/`.
+- Not tried yet: Windows, real Google Drive with 1.4.0, printing, and speed on the real tablet. The
+  start-up profile was recorded before documents were merged (`tools-bench/record_profile.py`).
+
 ## Device sync and the desktop app: 1.3.0, 2026-12-22
 
 Design and rules: `docs/superpowers/specs/2026-12-21-device-sync-design.md`. In short:
@@ -10,8 +33,8 @@ Design and rules: `docs/superpowers/specs/2026-12-21-device-sync-design.md`. In 
   work through `OpenNotes`, and every content change in `EditorViewModel` goes through `editContent`
   or `editSelection`. A new kind of edit must too, or a sync can overwrite it. Deletions spread only
   through `recordUserRemoval`; never delete note rows another way.
-- `:desktop` is a view-only Compose Desktop app with its own ink decoder and renderer, because
-  androidx.ink has no Windows library. `./gradlew :desktop:packageDmg` builds the Mac installer.
+- `:desktop` is a Compose Desktop app with its own ink decoder and renderer, because androidx.ink
+  has no Windows library. It was view-only in 1.3.0 and edits everything since 1.4.0 (next section).
   `.github/workflows/desktop.yml` builds Windows and Linux; it has not been run yet.
 - Private use: the Google project (`scenic-reason-518418-j7`) stays in Testing mode with the owner's
   account as test user, so Google ends each sign-in after seven days. Desktop client id and secret
