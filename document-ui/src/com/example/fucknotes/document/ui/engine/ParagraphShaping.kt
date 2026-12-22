@@ -63,8 +63,8 @@ internal class ParagraphShaping(private val shaper: Shaper) {
         val spacing = (format.lineSpacing ?: 1f).coerceIn(0.5f, 10f)
         val baseMetrics = shaper.metrics(base.font ?: BuiltInStyles.DEFAULT_FONT)
         val baseSize = base.size ?: 11f
-        val uniform = snap((if (runs.size == 1) shaper.metrics(runs[0].look.font!!).line * runs[0].size else baseMetrics.line * baseSize) * spacing)
         val mixed = boxes.any { it.math != null } || runs.any { it.size != runs[0].size || it.look.font != runs[0].look.font }
+        val uniform = snap((if (!mixed) shaper.metrics(runs[0].look.font!!).line * runs[0].size else baseMetrics.line * baseSize) * spacing)
         // Shaped with room for the tallest letters on every line; the painter then takes each line out by itself, without a bit of its neighbours.
         val tallest = if (mixed) snap(runs.maxOf { shaper.metrics(it.look.font!!).line * it.size } * maxOf(spacing, 1f)) else uniform
 
