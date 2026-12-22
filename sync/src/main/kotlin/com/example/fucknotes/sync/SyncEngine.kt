@@ -461,7 +461,8 @@ class SyncEngine(
             return first.first
         }
         val rev = UUID.nameUUIDFromBytes(order.map { it.first.rev }.sorted().joinToString("+").toByteArray()).toString()
-        write(pass, doc, current, rev)
+        // Another device may be joining them too, and one version must read the same whoever wrote it.
+        write(pass, doc, current, rev, by = first.second.device)
         return files.values.mapNotNull(::headOf).first { it.kind == kind && it.uid == uid && it.rev == rev }
     }
 
@@ -496,23 +497,23 @@ class SyncEngine(
         return write(kindOf(doc), doc.uid, doc, listOf(Ancestor(base.rev, base.hash)) + base.ancestors, listOf(over), newRev())
     }
 
-    private suspend fun write(pass: Pass, doc: Doc, over: List<Pair<Head, Revision>>, rev: String = newRev()): Base {
+    private suspend fun write(pass: Pass, doc: Doc, over: List<Pair<Head, Revision>>, rev: String = newRev(), by: String = device.name): Base {
         if (doc is NoteDoc) sendBlobs(pass, doc.media)
-        return write(kindOf(doc), doc.uid, doc, over, rev)
+        return write(kindOf(doc), doc.uid, doc, over, rev, by)
     }
 
-    private suspend fun write(kind: Kind, uid: String, doc: Doc?, over: List<Pair<Head, Revision>>, rev: String = newRev()): Base {
+    private suspend fun write(kind: Kind, uid: String, doc: Doc?, over: List<Pair<Head, Revision>>, rev: String = newRev(), by: String = device.name): Base {
         val ancestors = over.map { (head, revision) -> Ancestor(head.rev, revision.doc?.hash() ?: GONE) } +
             over.flatMap { it.second.ancestors }
-        return write(kind, uid, doc, ancestors.distinctBy { it.rev }, over.map { it.first }, rev)
+        return write(kind, uid, doc, ancestors.distinctBy { it.rev }, over.map { it.first }, rev, by)
     }
 
     /** Writes a version, then removes the ones it replaces. In that order a crash loses nothing. */
-    private suspend fun write(kind: Kind, uid: String, doc: Doc?, ancestors: List<Ancestor>, over: List<Head>, rev: String): Base {
+    private suspend fun write(kind: Kind, uid: String, doc: Doc?, ancestors: List<Ancestor>, over: List<Head>, rev: String, by: String = device.name): Base {
         check(canWrite) { "This device only shows notes" }
         val base = Base(rev, ancestors.take(Revision.MAX_ANCESTORS), doc?.hash() ?: GONE)
         val revision = Revision(
-            rev = rev, ancestors = base.ancestors, device = device.name, hash = base.hash,
+            rev = rev, ancestors = base.ancestors, device = by, hash = base.hash,
             note = doc as? NoteDoc, folder = doc as? FolderDoc,
         )
         val name = listOfNotNull(kind.key, uid, rev, DELETED.takeIf { doc == null }).joinToString(".")

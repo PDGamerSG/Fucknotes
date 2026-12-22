@@ -22,6 +22,9 @@ Design and rules: `docs/superpowers/specs/2026-12-21-device-sync-design.md`. In 
   `FUCKNOTES_SYNC_TOKEN` and `FUCKNOTES_DATA_DIR`.
 - `SYNC_SEEDS=250 ./gradlew :sync:test` runs the random three-device test at length. Run it after any
   change to the engine.
+- Offline use: `sync/MissingMedia` fetches files beside the passes, `sync/Offline.kt` holds the wording
+  both apps share. A note may name a page that is not here yet; never drop such a page when storing or
+  exporting a note. On Android its record in `sync_blobs` has the size `AWAITED`.
 - The visible-folder PDF export (`docs/drive-sync.md`) is a separate, optional feature.
 
 ## Single shape outlines — 2026-11-13

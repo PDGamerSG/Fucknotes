@@ -26,6 +26,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -49,7 +51,30 @@ class RoomLocalStore internal constructor(
             check(isDirectory || mkdirs()) { "Cannot create sync download folder" }
         }
 
-    override suspend fun items(): List<LocalItem> = db.writeTransaction {
+    override suspend fun items(): List<LocalItem> {
+        findShortened()
+        return itemsNow()
+    }
+
+    private val checking = Mutex()
+
+    /**
+     * Notes that an earlier version stored without one of their pages are fetched again. This reads
+     * every note, so it is done once; a record of its own kind in the database says that it was.
+     */
+    suspend fun findShortened() = checking.withLock {
+        if (sync.item(CHECKED, 0) != null) return@withLock
+        sync.items().filter { it.kind == Kind.NOTE.key && it.baseJson != null }.forEach { record ->
+            val stored = load(Kind.NOTE, record.uid) ?: return@forEach
+            val base = json.decodeFromString<Base>(checkNotNull(record.baseJson))
+            if (stored.stamp == record.syncedStamp && !base.isWhole(stored.doc as NoteDoc)) {
+                markSynced(Kind.NOTE, record.uid, stored.stamp, Base.UNREAD)
+            }
+        }
+        sync.put(SyncItemEntity(CHECKED, 0, CHECKED))
+    }
+
+    private suspend fun itemsNow(): List<LocalItem> = db.writeTransaction {
         val records = sync.items().associateByTo(mutableMapOf()) { it.kind to it.localId }
         suspend fun item(kind: Kind, id: Long, stamp: String, locked: Boolean = false): LocalItem {
             val record = records.remove(kind.key to id) ?: newIdentity(kind, id)
@@ -303,6 +328,8 @@ class RoomLocalStore internal constructor(
 
     private suspend fun folderId(uid: String?): Long? =
         uid?.let { sync.itemByUid(Kind.FOLDER.key, it)?.localId }?.takeIf { folders.getFolder(it) != null }
+
+    private companion object { const val CHECKED = "checked-for-missing-pages" }
 
     private suspend fun isDescendant(parent: Long, child: Long?): Boolean {
         val seen = mutableSetOf<Long>()

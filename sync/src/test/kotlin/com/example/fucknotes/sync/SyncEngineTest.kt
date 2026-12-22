@@ -214,6 +214,22 @@ class SyncEngineTest {
         jobs.forEach { it.cancelAndJoin() }
     }
 
+    @Test fun `a joined version is the same whichever device joins it`() = runBlocking {
+        fun joinedBy(name: String): Revision = runBlocking {
+            val remote = DriveRemote({ name }, drive.url)
+            for ((writer, at) in listOf("Phone" to 2L, "Tablet" to 3L)) {
+                val doc = note("n", body = "by $writer", at = at)
+                remote.create("note.n.$writer", Revision(rev = writer, device = writer, hash = doc.hash(), note = doc).encode())
+            }
+            Device(name, account = name).sync()
+            val file = remote.list().files.single { it.name.startsWith("note.n.") }
+            Revision.decode(remote.read(file.id))
+        }
+        val (one, other) = joinedBy("Mac") to joinedBy("PC")
+        assertEquals(one, other)
+        assertEquals("Tablet", one.device)
+    }
+
     /** Several devices edit, move, trash and delete at random, all syncing at the same time. */
     @Test fun `devices end up the same and no writing is lost`() = runBlocking {
         val seeds = System.getenv("SYNC_SEEDS")?.toInt() ?: 12

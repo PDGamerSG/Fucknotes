@@ -1,5 +1,6 @@
 package com.example.fucknotes
 
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -10,6 +11,11 @@ import com.example.fucknotes.data.db.AppDatabase
 import com.example.fucknotes.data.repo.NotesRepository
 import com.example.fucknotes.export.ExportFormat
 import com.example.fucknotes.export.NoteExporter
+import com.example.fucknotes.document.DocumentCodec
+import com.example.fucknotes.document.ImageBlock
+import com.example.fucknotes.document.Paragraph
+import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.plainText
 import com.example.fucknotes.sync.DeviceInfo
 import com.example.fucknotes.sync.Kind
 import com.example.fucknotes.sync.MediaRef
@@ -120,6 +126,63 @@ class OfflineNotebookTest {
         assertThrows(RemoteStore.SignInRequired::class.java) { runBlocking { expired.syncOnce() } }
         assertEquals("Second title", repo.getNote(id)!!.title)
         assertEquals(0, repo.awaitedPictures(id))
+        repo.deleteForever(listOf(id))
+    }
+
+    @Test fun whatAnEarlierVersionLeftOutComesBackAndNoEditTakesItFromTheAccount() = runBlocking {
+        val pages = List(3) { page(it) }
+        val media = pages.mapIndexed { i, bytes -> MediaRef(sha256(bytes), "png", "IMAGE", pageIndex = i, width = 595f, height = 842f, createdAt = i + 1L) }
+        val pdf = NoteDoc("pdf", "Reader", "NOTEBOOK", pageCount = 3, media = media, createdAt = 1, updatedAt = 1)
+        // A document finds its picture by the hash; the attachment has no page.
+        val figure = page(9)
+        val text = RichDocument(blocks = listOf(Paragraph("p", "Before"), ImageBlock("i", sha256(figure), "png", 120f, 170f)))
+        val report = NoteDoc("report", "Report", "DOCUMENT", body = text.plainText(), documentJson = DocumentCodec.encode(text),
+            media = listOf(MediaRef(sha256(figure), "png", "IMAGE", createdAt = 1)), createdAt = 1, updatedAt = 1)
+        (pages + figure).forEach { drive.create("blob.${sha256(it)}", it) }
+        for (doc in listOf(pdf, report)) drive.create("note.${doc.uid}.r1", Revision(rev = "r1", hash = doc.hash(), note = doc).encode())
+        engine().syncOnce()
+        // What 1.3.0 had: level with versions of which it could not store all, and never checked. It
+        // did not know documents either, and kept them as text.
+        val ids = listOf(pdf, report).map { db.syncDao().itemByUid(Kind.NOTE.key, it.uid)!!.localId }
+        db.close()
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            assertEquals(1, it.delete("attachments", "noteId = ${ids[0]} AND pageIndex = 1", null))
+            assertEquals(1, it.delete("attachments", "noteId = ${ids[1]}", null))
+            it.execSQL("UPDATE notes SET type = 'TEXT', documentJson = '' WHERE id = ${ids[1]}")
+            assertEquals(1, it.delete("sync_items", "kind NOT IN ('note', 'folder')", null))
+        }
+        db = open()
+
+        engine().syncOnce()
+        val repo = NotesRepository(db)
+        ids.forEach { repo.rename(it, "Written on") }
+        engine().syncOnce()
+        for (doc in listOf(pdf, report)) {
+            val now = drive.note(doc.uid)
+            assertEquals("Written on", now.title)
+            assertEquals(doc.media, now.media)
+            assertEquals(doc.type to doc.documentJson, now.type to now.documentJson)
+        }
+        repo.deleteForever(ids)
+    }
+
+    /** The picture of a document has no page, and a saved PDF must not leave it out silently either. */
+    @Test fun aDocumentWaitsForItsPictureBeforeItIsSaved() = runBlocking {
+        val figure = page(9)
+        val text = RichDocument(blocks = listOf(Paragraph("p", "Before"), ImageBlock("i", sha256(figure), "png", 120f, 170f)))
+        val report = NoteDoc("report", "Report", "DOCUMENT", body = text.plainText(), documentJson = DocumentCodec.encode(text),
+            media = listOf(MediaRef(sha256(figure), "png", "IMAGE", createdAt = 1)), createdAt = 1, updatedAt = 1)
+        drive.create("note.report.r1", Revision(rev = "r1", hash = report.hash(), note = report).encode())
+        engine().syncOnce()
+        val repo = NotesRepository(db)
+        val id = db.syncDao().itemByUid(Kind.NOTE.key, "report")!!.localId
+        val refusal = assertThrows(IOException::class.java) { runBlocking { NoteExporter(context, repo).export(repo.getNote(id)!!, ExportFormat.PDF) } }
+        assertTrue(refusal.message!!, "still downloading" in refusal.message!!)
+        drive.create("blob.${sha256(figure)}", figure)
+        engine().syncOnce()
+        val file = NoteExporter(context, repo).export(repo.getNote(id)!!, ExportFormat.PDF)
+        assertTrue(file.length() > 0)
+        file.parentFile?.deleteRecursively()
         repo.deleteForever(listOf(id))
     }
 
