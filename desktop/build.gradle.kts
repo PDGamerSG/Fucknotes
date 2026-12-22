@@ -107,6 +107,7 @@ compose.desktop {
                 perUserInstall = true
                 upgradeUuid = "2ad2be98-3a68-498c-9319-fb46730214e8"
                 menu = true
+                menuGroup = "Fucknotes"
                 shortcut = true
             }
             linux { iconFile.set(project.file("icons/fucknotes.png")) }

@@ -86,7 +86,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: fucknotes-${{ matrix.extension }}
-          path: desktop/build/compose/binaries/main-release/**/*.${{ matrix.extension }}
+          path: desktop/build/compose/binaries/main-release/${{ matrix.extension }}/*.${{ matrix.extension }}
           if-no-files-found: error
       - if: failure()
         uses: actions/upload-artifact@v4

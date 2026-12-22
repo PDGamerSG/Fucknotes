@@ -33,6 +33,7 @@ import org.jetbrains.skiko.Library
 import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.Font
+import java.awt.GraphicsEnvironment
 import java.awt.font.FontRenderContext
 import java.awt.desktop.QuitResponse
 import java.awt.event.WindowEvent
@@ -61,10 +62,13 @@ fun main(args: Array<String>) {
             BitmapPainter(Image.makeFromEncoded(bytes).toComposeImageBitmap())
         }
         val saved = remember { app.settings.value.window?.takeIf(::onScreen) }
+        // A first window that is larger than the screen would open with its edges out of reach.
+        val room = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
+        val tooLarge = saved == null && (room.width < 1280 || room.height < 820)
         val state = rememberWindowState(
-            placement = if (saved?.maximized == true) WindowPlacement.Maximized else WindowPlacement.Floating,
+            placement = if (saved?.maximized == true || tooLarge) WindowPlacement.Maximized else WindowPlacement.Floating,
             position = saved?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition.PlatformDefault,
-            size = DpSize((saved?.width ?: 1280).dp, (saved?.height ?: 820).dp),
+            size = DpSize((saved?.width ?: minOf(1280, room.width)).dp, (saved?.height ?: minOf(820, room.height)).dp),
         )
         val scope = rememberCoroutineScope()
         fun quit(response: QuitResponse? = null) {
