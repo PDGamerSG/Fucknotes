@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.example.fucknotes.ui.common.AppMenu
 import com.example.fucknotes.ui.common.AppMenuItem
 import com.example.fucknotes.ui.common.AppMenuLabel
+import com.example.fucknotes.ui.components.SAVE_AS_PDF
 import com.example.fucknotes.ui.editor.ink.InkIcons
 import java.text.DateFormat
 import java.util.Date
@@ -42,8 +43,8 @@ internal fun DocumentMenu(expanded: Boolean, state: DocumentUiState, onDismiss: 
         AppMenuItem("Split screen", Icons.AutoMirrored.Outlined.ViewSidebar, { onPick(DocumentAction.SPLIT) })
 
         AppMenuLabel("Share")
-        AppMenuItem("Export as PDF", Icons.Outlined.PictureAsPdf, { onPick(DocumentAction.PDF) })
-        AppMenuItem("Export as…", Icons.Outlined.UploadFile, { onPick(DocumentAction.EXPORT) })
+        AppMenuItem(SAVE_AS_PDF, Icons.Outlined.PictureAsPdf, { onPick(DocumentAction.PDF) })
+        AppMenuItem("Export and share…", Icons.Outlined.UploadFile, { onPick(DocumentAction.EXPORT) })
         AppMenuItem("Print", Icons.Outlined.Print, { onPick(DocumentAction.PRINT) })
         AppMenuItem("Share as text", Icons.Outlined.Share, { onPick(DocumentAction.SHARE_TEXT) })
 

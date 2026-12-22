@@ -395,6 +395,31 @@ class DocumentViewModel(app: Application, val noteId: Long) : AndroidViewModel(a
         }
     }
 
+    /** Says so when a page has yet to come, and otherwise hands the title to [askWhere]. */
+    fun savePdf(askWhere: (String) -> Unit) = viewModelScope.launch {
+        saveNow()
+        val missing = exporter.stillDownloading(listOf(noteId))
+        if (missing != null) tell(missing) else askWhere(repo.getNote(noteId)?.title.orEmpty())
+    }
+    /** Writes the document as it is set to the place the user chose. */
+    fun writePdf(target: android.net.Uri) = viewModelScope.launch {
+        if (_state.value.progress != null) return@launch
+        _state.value = _state.value.copy(progress = "Preparing PDF…")
+        try {
+            saveNow()
+            val note = repo.getNote(noteId) ?: return@launch
+            exporter.savePdf(note, target, _state.value.dark, settings.settings.first().editablePdfExports) { stage ->
+                viewModelScope.launch { if (_state.value.progress != null) _state.value = _state.value.copy(progress = stage) }
+            }
+            tell("Saved as PDF")
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            tell("The PDF was not saved: ${error.message}")
+        } finally {
+            _state.value = _state.value.copy(progress = null)
+        }
+    }
+
     /** Paper is white, so a document in night colours still prints in its day colours. */
     fun print(onReady: (File) -> Unit) = viewModelScope.launch {
         if (_state.value.progress != null) return@launch

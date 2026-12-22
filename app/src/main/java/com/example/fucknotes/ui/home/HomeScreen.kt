@@ -115,8 +115,10 @@ fun HomeScreen(
         val target = viewModel.exportTarget(selected = true)
         if (target.folderId == null && target.noteIds.size == 1) {
             // One note is one PDF: nothing to choose between, so straight to where to save it.
-            viewModel.pendingExport = HomeExportRequest(target, HomeExportMode.COMBINED)
-            savePdf.launch("${com.example.fucknotes.export.ExportNames.safeBase(target.title)}.pdf")
+            viewModel.whenDownloaded(target) {
+                viewModel.pendingExport = HomeExportRequest(target, HomeExportMode.COMBINED)
+                savePdf.launch("${com.example.fucknotes.export.ExportNames.safeBase(target.title)}.pdf")
+            }
         } else exportTarget = target
     }
 
@@ -304,13 +306,14 @@ fun HomeScreen(
     exportTarget?.let { target ->
         HomeExportDialog(target.title, state.busy, onDismiss = { exportTarget = null }) { mode ->
             exportTarget = null
-            val request = HomeExportRequest(target, mode)
-            viewModel.pendingExport = request
-            val name = com.example.fucknotes.export.ExportNames.safeBase(target.title)
-            when (mode) {
-                HomeExportMode.COMBINED -> savePdf.launch("$name.pdf")
-                HomeExportMode.ZIP -> saveZip.launch("$name.zip")
-                HomeExportMode.SEPARATE -> saveFolder.launch(null)
+            viewModel.whenDownloaded(target) {
+                viewModel.pendingExport = HomeExportRequest(target, mode)
+                val name = com.example.fucknotes.export.ExportNames.safeBase(target.title)
+                when (mode) {
+                    HomeExportMode.COMBINED -> savePdf.launch("$name.pdf")
+                    HomeExportMode.ZIP -> saveZip.launch("$name.zip")
+                    HomeExportMode.SEPARATE -> saveFolder.launch(null)
+                }
             }
         }
     }

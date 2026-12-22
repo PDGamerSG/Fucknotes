@@ -100,7 +100,7 @@ fun SheetTopBar(
         drive()
         Spacer(Modifier.width(6.dp))
         ToolButton(icon = Icons.Outlined.CloudUpload, label = "Back up", onClick = onBackup)
-        ToolButton(icon = Icons.Outlined.FileDownload, label = "Export notes as PDF", onClick = onExport)
+        ToolButton(icon = Icons.Outlined.FileDownload, label = "Save notes as PDF", onClick = onExport)
         ToolButton(icon = Icons.Outlined.Search, label = "Search", onClick = onSearch)
         ToolButton(
             icon = if (layout == LayoutMode.GRID) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,

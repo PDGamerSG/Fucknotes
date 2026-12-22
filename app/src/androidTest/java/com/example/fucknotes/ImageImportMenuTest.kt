@@ -35,7 +35,7 @@ class ImageImportMenuTest {
                 EditorOverflowMenu(
                     expanded = true,
                     onDismiss = {}, onColor = {}, onPaper = {}, onTags = {}, onAddImage = {},
-                    onPageImages = null, onExport = {}, onExportPdf = {}, onShareText = {},
+                    onPageImages = null, onExport = {}, onSavePdf = {}, onShareText = {},
                     onDuplicate = {}, onSplit = {}, onDelete = {},
                     onInsertImagePage = { selected++ },
                 )

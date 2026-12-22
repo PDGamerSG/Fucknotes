@@ -166,7 +166,7 @@ private fun EditorContent(
     onActivate: (() -> Unit)? = null,
 ) {
     val pdfProgress by viewModel.pdfProgress.collectAsStateWithLifecycle()
-    pdfProgress?.let { com.example.fucknotes.ui.components.ProgressDialog("Exporting PDF", it) }
+    pdfProgress?.let { com.example.fucknotes.ui.components.ProgressDialog(com.example.fucknotes.ui.components.SAVE_AS_PDF, it) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.removed) {
         if (state.removed) {
@@ -235,13 +235,9 @@ private fun EditorContent(
     var showYouTube by rememberSaveable(state.noteId) { mutableStateOf(false) }
     var youtubeId by rememberSaveable(state.noteId) { mutableStateOf<String?>(null) }
     var showTagDialog by remember { mutableStateOf(false) }
-    // Straight to the share sheet: the PDF takes the note's own mode, so there is nothing to ask.
-    val exportPdf = {
-        viewModel.export(ExportFormat.PDF) { file, mime ->
-            context.startActivity(Intent.createChooser(viewModel.shareIntentFor(file, mime), "Export PDF"))
-        }
-        Unit
-    }
+    // The PDF takes the note's own mode, so where it goes is all there is to ask.
+    val askWhere = com.example.fucknotes.ui.components.rememberPdfPlace { viewModel.writePdf(it) }
+    val savePdf = { viewModel.savePdf(askWhere); Unit }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var quickHighlighterVisible by rememberSaveable(state.noteId) { mutableStateOf(false) }
     var showStrokeColor by remember { mutableStateOf(false) }
@@ -436,7 +432,7 @@ private fun EditorContent(
                                     onColor = { showColor = true },
                                     onPaper = { showPaper = true },
                                     onTags = { showTagDialog = true },
-                                    onPdf = exportPdf,
+                                    onPdf = savePdf,
                                     onAddImage = { pickImage.launch(arrayOf("image/*")) },
                                     onPageImages = if (isInkNote) ({ showPageImages = true }) else null,
                                     onToolbarPosition = { showToolbarPosition = true },
@@ -569,7 +565,7 @@ private fun EditorContent(
                         onInsertImagePage = if (state.type == NoteType.NOTEBOOK) {
                             { pickImagePage.launch(arrayOf("image/*")) }
                         } else null,
-                        onPdf = exportPdf,
+                        onPdf = savePdf,
                         onAddImage = { pickImage.launch(arrayOf("image/*")) },
                         onPageImages = { showPageImages = true },
                         onExport = { showExport = true },
@@ -845,7 +841,7 @@ private fun EditorMenu(
         onAddImage = { onDismiss(); onAddImage() },
         onPageImages = onPageImages?.let { action -> { onDismiss(); action() } },
         onExport = { onDismiss(); onExport() },
-        onExportPdf = { onDismiss(); onPdf() },
+        onSavePdf = { onDismiss(); onPdf() },
         onShareText = {
             onDismiss()
             viewModel.shareAsText { text ->

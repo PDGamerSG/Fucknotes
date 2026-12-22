@@ -74,6 +74,8 @@ import com.example.fucknotes.ui.common.ToolButton
 import com.example.fucknotes.ui.components.ConfirmDialog
 import com.example.fucknotes.ui.components.FolderPickerDialog
 import com.example.fucknotes.ui.components.ProgressDialog
+import com.example.fucknotes.ui.components.SAVE_AS_PDF
+import com.example.fucknotes.ui.components.rememberPdfPlace
 import com.example.fucknotes.ui.editor.ExportDialog
 import com.example.fucknotes.ui.editor.tabs.EditorTabBar
 import com.example.fucknotes.ui.editor.tabs.OpenTabs
@@ -139,6 +141,7 @@ fun DocumentScreen(
             context.startActivity(Intent.createChooser(viewModel.shareIntent(file, mime), title))
         }
     }
+    val askWhere = rememberPdfPlace { viewModel.writePdf(it) }
     val print: () -> Unit = {
         viewModel.print { file -> printPdf(context, file, state.title.ifBlank { UNTITLED }, viewModel.current.setup) }
     }
@@ -152,7 +155,7 @@ fun DocumentScreen(
                 if (state.locked) "Unlock note" else "Lock note",
                 if (state.locked) "Verify your identity to remove the lock" else "Verify your identity to lock this note",
             ) { viewModel.setLocked(!state.locked) }
-            DocumentAction.PDF -> share(ExportFormat.PDF, "Export PDF")
+            DocumentAction.PDF -> viewModel.savePdf(askWhere)
             DocumentAction.PRINT -> print()
             DocumentAction.SHARE_TEXT -> viewModel.shareAsText { text ->
                 context.startActivity(Intent.createChooser(
@@ -208,7 +211,7 @@ fun DocumentScreen(
                 KeepPlace(viewModel, editor)
                 CompositionLocalProvider(LocalDocumentBackHandler provides { enabled, back -> BackHandler(enabled && active, back) }) {
                     DocumentEditor(editor, host, Modifier.weight(1f).fillMaxWidth(), night = state.dark) {
-                        ToolButton(Icons.Outlined.PictureAsPdf, "Export as PDF", { share(ExportFormat.PDF, "Export PDF") }, size = 44.dp, iconSize = 21.dp)
+                        ToolButton(Icons.Outlined.PictureAsPdf, SAVE_AS_PDF, { viewModel.savePdf(askWhere) }, size = 44.dp, iconSize = 21.dp)
                         ToolButton(Icons.Outlined.Share, "Export and share", { dialog = DocumentAction.EXPORT }, size = 44.dp, iconSize = 21.dp)
                     }
                 }

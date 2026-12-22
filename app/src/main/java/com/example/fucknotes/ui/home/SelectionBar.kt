@@ -73,7 +73,7 @@ fun SelectionBar(
             TextButton(onClick = onExport) {
                 Icon(Icons.Outlined.FileDownload, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(if (count == 1) "Export PDF" else "Export")
+                Text(if (count == 1) com.example.fucknotes.ui.components.SAVE_AS_PDF else "Export")
             }
             IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, contentDescription = "Move to trash") }
             Box {
