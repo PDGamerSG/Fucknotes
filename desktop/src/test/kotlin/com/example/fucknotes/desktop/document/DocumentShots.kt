@@ -45,6 +45,9 @@ fun main(args: Array<String>): Unit = runBlocking {
     for (night in listOf(false, true)) for (index in 0 until pages.count) save(output.resolve("page-${index + 1}${if (night) "-night" else ""}.png"), pages, index, night)
     val equations = layOutPages(equationSheet(), TestHost(), createFontFamilyResolver())
     save(output.resolve("equations.png"), equations, 0, night = false)
+    val code = layOutPages(codeSample(), TestHost(), createFontFamilyResolver())
+    for (night in listOf(false, true)) for (index in 0 until code.count) save(output.resolve("code-${index + 1}${if (night) "-night" else ""}.png"), code, index, night)
+    codeShots(output)
     editorShots(output)
 }
 
@@ -57,6 +60,23 @@ private fun equationSheet() = RichDocument(blocks = listOf(
     "\\begin{aligned} a + b &= c \\\\ x &= y + z \\end{aligned} \\quad f(x) = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{else} \\end{cases} \\quad \\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}",
     "\\bigcup_{i \\in I} A_i \\subseteq B \\setminus C \\quad \\left\\lfloor \\frac{n}{2} \\right\\rfloor \\quad \\left\\| v \\right\\| \\quad A \\Rightarrow B \\iff \\neg C \\quad f''(x)",
 ).map { rich("\uFFFC" to CharFormat(equation = it, size = 15f)) })
+
+/** Writing code: the tools on a block, their menu, and a phone. */
+private fun codeShots(output: Path) {
+    fun Desk.shot(name: String) = save(output.resolve("desk-code-$name.png"), page.captureToImage())
+    val sample = codeSample()
+    val line = sample.blocks.first { it is Paragraph && it.text.startsWith("cliproxyapi") }.id
+    for (night in listOf(false, true)) desk(sample, 1100, 850, night = night) {
+        editing.select(DocSelection(DocPosition(line, 5))); rest(); shot(if (night) "night" else "day")
+        ui.onNodeWithText("Bash", substring = true).performClick(); rest()
+        save(output.resolve("desk-code-menu${if (night) "-night" else ""}.png"), ui.onAllNodes(isRoot())[1].captureToImage())
+    }
+    desk(sample, 412, 850) {
+        val word = at(line, 9)
+        page.performTouchInput { down(word); up() }
+        rest(); shot("phone")
+    }
+}
 
 /** The desk as a user has it in front of them, in several states. */
 private fun editorShots(output: Path) {

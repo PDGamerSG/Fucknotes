@@ -20,6 +20,7 @@ import com.example.fucknotes.document.edit.Container
 import com.example.fucknotes.document.edit.DocSelection
 import com.example.fucknotes.document.edit.EditKind
 import com.example.fucknotes.document.edit.Step
+import com.example.fucknotes.document.edit.indentCode
 import com.example.fucknotes.document.edit.insertLineBreak
 import com.example.fucknotes.document.edit.insertText
 import com.example.fucknotes.document.edit.locate
@@ -77,8 +78,9 @@ internal class Shortcuts(private val editing: Editing) {
             Key.Delete -> if (shift && !isMac) editing.perform(DocumentCommand.Cut) else editing.erase(true, word)
             Key.Insert -> if (shift) editing.perform(DocumentCommand.Paste()) else if (main) editing.perform(DocumentCommand.Copy) else return false
             Key.Enter, Key.NumPadEnter -> when {
-                main -> editing.perform(DocumentCommand.InsertPageBreak)
-                shift -> if (!editing.readOnly) editing.commit(editing.state.insertLineBreak(), EditKind.TYPING)
+                main -> if (!editing.leaveCode()) editing.perform(DocumentCommand.InsertPageBreak)
+                // Every line of code is a line of its own already.
+                shift && !editing.inCode -> if (!editing.readOnly) editing.commit(editing.state.insertLineBreak(), EditKind.TYPING)
                 else -> editing.enter()
             }
             Key.Tab -> if (main || alt) return false else tab(!shift)
@@ -95,8 +97,9 @@ internal class Shortcuts(private val editing: Editing) {
         val paragraph = at.block as? Paragraph
         when {
             at.container is Container.Cell -> state.nextCell(forward).let { if (it.document === state.document) editing.select(it) else editing.commit(it) }
+            editing.inCode && forward && state.selection.collapsed -> editing.commit(state.indentCode(1), EditKind.TYPING)
             // In a list it changes the level from anywhere in the item, and the indent of whole paragraphs.
-            paragraph?.format?.list != null || !state.selection.collapsed && state.selection.anchor.block != state.caret.block || !forward -> editing.perform(DocumentCommand.Indent(if (forward) 1 else -1))
+            paragraph?.format?.list != null || !state.selection.collapsed && state.selection.anchor.block != state.caret.block || !forward || editing.inCode -> editing.perform(DocumentCommand.Indent(if (forward) 1 else -1))
             else -> editing.commit(state.insertText("\t"), EditKind.TYPING)
         }
     }
@@ -120,6 +123,7 @@ internal class Shortcuts(private val editing: Editing) {
             when (key) {
                 Key.One, Key.Two, Key.Three -> run(DocumentCommand.ApplyStyle("Heading ${digit(key)}"))
                 Key.Zero -> run(DocumentCommand.ApplyStyle(BuiltInStyles.NORMAL))
+                Key.Eight -> run(DocumentCommand.ToggleCode)
                 Key.C -> editing.copyFormat()
                 Key.V -> editing.pasteFormat()
                 Key.F -> run(DocumentCommand.InsertFootnote())

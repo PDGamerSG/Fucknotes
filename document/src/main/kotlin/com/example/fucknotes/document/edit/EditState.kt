@@ -153,6 +153,7 @@ fun EditState.commonParagraph(): ParagraphFormat {
                 format.firstLine.takeIf { it == before.firstLine }, format.shading.takeIf { it == before.shading },
                 format.border.takeIf { it == before.border }, commonList(before.list, format.list),
                 format.pageBreakBefore.takeIf { it == before.pageBreakBefore }, format.keepWithNext.takeIf { it == before.keepWithNext },
+                format.code.takeIf { it == before.code },
             )
         }
     }

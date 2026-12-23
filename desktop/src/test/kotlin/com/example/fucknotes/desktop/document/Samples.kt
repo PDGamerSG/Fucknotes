@@ -92,6 +92,21 @@ internal fun richSample(): RichDocument {
         ))
 }
 
+private fun code(text: String, language: String? = null) = text.split('\n').map { Paragraph(text = it, format = ParagraphFormat("Code", code = language)) }
+
+/** Notes on a program: blocks of code in several languages, one long enough for the next page, one in a table. */
+internal fun codeSample() = RichDocument(blocks = listOf<Block>(Paragraph("title", "The proxy", format = ParagraphFormat("Heading 1")), Paragraph("start", "Install it and look at the version:")) +
+    code("brew install cliproxyapi\ncliproxyapi --version") + Paragraph(text = "Then point the tools at it. A line that is too long for the page goes on below itself.") +
+    code("export ANTHROPIC_BASE_URL=\"http://127.0.0.1:8317\"  # local only\nexport ANTHROPIC_AUTH_TOKEN='sk-dummy'\n\ncurl -s \"\$ANTHROPIC_BASE_URL/v1/models\" -H \"Authorization: Bearer \$ANTHROPIC_AUTH_TOKEN\" | jq '.data[].id' > models.txt") +
+    Paragraph(text = "The settings", format = ParagraphFormat("Heading 2")) +
+    code("{\n    \"port\": 8317,\n    \"debug\": false,\n    \"models\": [\"opus\", \"sonnet\"]\n}") + Paragraph(text = "And the program itself:") +
+    code("import kotlinx.coroutines.delay\n\n/** Tries again, a little\n * later each time. */\nsuspend fun <T> retry(times: Int = 3, block: suspend () -> T): T {\n    var wait = 250L\n    repeat(times - 1) { round ->\n" +
+        "        try {\n            return block()\n        } catch (e: IOException) {\n            println(\"Round \$round failed: \${e.message}\") // and once more\n        }\n        delay(wait)\n        wait = (wait * 1.5).toLong()\n    }\n    return block()\n}\n" +
+        "\n@Serializable\ndata class Model(val id: String, val owner: String? = null)\n\nval names = listOf(Model(\"a\"), Model(\"b\")).map { it.id }\nval separator = '\\n'\nval mask = 0xFF_00 and names.size", "kotlin") +
+    Paragraph("after", "Both of these are in a table:") +
+    TableBlock(columns = listOf(225f, 226f), rows = listOf(TableRow(listOf(TableCell(blocks = code("SELECT id, owner\nFROM models\nWHERE id LIKE 'a%';")), TableCell(blocks = listOf(Paragraph(text = "Words above")) + code("for i in range(3):\n    print(f\"{i}\")")))))) +
+    code("no language here\n\tjust\ttabs", "text") + Paragraph(text = "The end."))
+
 /** A book: chapters of prose with headings, lists and now and then a table. */
 internal fun longDocument(words: Int): RichDocument {
     val random = Random(7)

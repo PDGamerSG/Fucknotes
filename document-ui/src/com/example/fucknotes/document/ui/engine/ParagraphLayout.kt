@@ -7,6 +7,7 @@ import com.example.fucknotes.document.CharFormat
 import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.ParagraphFormat
 import com.example.fucknotes.document.Underline
+import com.example.fucknotes.document.code.CodeLine
 import com.example.fucknotes.document.edit.Container
 import com.example.fucknotes.document.edit.forEachRun
 import com.example.fucknotes.document.edit.length
@@ -19,6 +20,8 @@ internal data class LayoutKey(
     val width: Float, val container: Container, val label: String?, val beside: Beside?,
     /** Numbers of the notes in it, and what its fields say. */
     val marks: List<String>,
+    /** How a line of code is coloured. */
+    val code: CodeLine? = null,
 )
 
 /** Text on part of the column, shaped in one go. The first line used may not be its first. */

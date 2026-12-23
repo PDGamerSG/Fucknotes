@@ -144,12 +144,14 @@ data class ParagraphFormat(
     val list: ListItem? = null,
     val pageBreakBefore: Boolean? = null,
     val keepWithNext: Boolean? = null,
+    /** The language of a line of code, as a fence in Markdown names it. Without one it is worked out from the code. */
+    val code: String? = null,
 ) {
     fun with(over: ParagraphFormat) = ParagraphFormat(
         over.style, over.align ?: align, over.spaceBefore ?: spaceBefore, over.spaceAfter ?: spaceAfter,
         over.lineSpacing ?: lineSpacing, over.indentStart ?: indentStart, over.indentEnd ?: indentEnd,
         over.firstLine ?: firstLine, over.shading ?: shading, over.border ?: border, over.list ?: list,
-        over.pageBreakBefore ?: pageBreakBefore, over.keepWithNext ?: keepWithNext,
+        over.pageBreakBefore ?: pageBreakBefore, over.keepWithNext ?: keepWithNext, over.code ?: code,
     )
 }
 

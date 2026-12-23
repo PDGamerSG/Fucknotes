@@ -1,5 +1,24 @@
 # Claude handoff: Fucknotes editor and tablet work
 
+## Blocks of code in documents: 2026-12-23
+
+- A block is a run of neighbouring paragraphs in the style `Code` with the same `ParagraphFormat.code`,
+  one paragraph for each line. `code` is the language someone chose; null means the app guesses. The
+  field is left out when null, so older documents keep their hashes.
+- `document/code` holds the languages, the scanner, the guess and the colours. `CodeBook` keeps what
+  each line begins with, so an edit scans only the lines it changes. Colours are never stored: the page
+  works them out. `CodeColors` must stay dark, because night pages turn lightness around.
+- Files carry the colours as plain text colours (`withCodeColors`) and drop them again on reading
+  (`withoutCodeColors`). Word keeps the language in a hidden bookmark (`DocxCodeMarks`) and the padding
+  as a border in the colour of the box, which `DocxStyles` takes off again. Markdown names the language
+  on the fence, HTML in `data-code`.
+- Editing is in `document/edit/CodeBlocks.kt`; the box is laid out by `Paginator` and `TableLayout`
+  (`CodeEdges`) and painted by `PagePainter`; the language menu and Copy are `CodeTools`.
+- Android reads patterns with ICU, which refuses some that desktop Java takes (`\b?` stopped the app).
+  JVM tests do not notice. Run `CodeBlockDeviceTest` on an emulator after any change to a pattern.
+- `FUCKNOTES_DATA_DIR` alone does not keep a trial copy of the desktop app off Google: its window still
+  offers the sign-in. Set `FUCKNOTES_SYNC_URL` and `FUCKNOTES_SYNC_TOKEN` too.
+
 ## Documents, desktop editing, offline and speed: 1.4.0, 2026-12-22
 
 Design: `docs/superpowers/specs/2026-12-22-documents-and-desktop-editing-design.md`. Numbers:

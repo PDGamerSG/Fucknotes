@@ -29,9 +29,13 @@ import com.example.fucknotes.document.ListKind
 import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.Script
+import com.example.fucknotes.document.code.CodeColors
+import com.example.fucknotes.document.code.CodeLine
+import com.example.fucknotes.document.code.scan
 import com.example.fucknotes.document.edit.forEachRun
 import com.example.fucknotes.document.edit.format
 import com.example.fucknotes.document.edit.formatAt
+import com.example.fucknotes.document.edit.isCode
 import com.example.fucknotes.document.edit.length
 import com.example.fucknotes.document.edit.shown
 import com.example.fucknotes.document.edit.shownChar
@@ -39,6 +43,8 @@ import com.example.fucknotes.document.edit.shownChar
 private const val SCRIPT_SIZE = 0.65f
 private const val SMALL_CAPS = 0.8f
 private const val TAB = 36f
+/** The width of a letter of the font of code, for a size of 1. */
+private const val CODE_LETTER = 0.6f
 private const val MARKER_GAP = 4f
 private const val MIN_WIDTH = 24f
 internal const val LINK_COLOR = 0xFF467886.toInt()
@@ -56,7 +62,7 @@ internal class ParagraphShaping(private val shaper: Shaper) {
         val format = document.shown(paragraph, key.container)
         val base = document.shownChar(paragraph, key.container)
         val text = paragraph.text
-        val runs = runs(paragraph, base)
+        val runs = runs(paragraph, base, key.code)
         val shown = display(text, runs)
         val boxes = boxes(shown, runs, notes, fields, base)
 
@@ -110,12 +116,15 @@ internal class ParagraphShaping(private val shaper: Shaper) {
                 })
             if (tabs.isEmpty()) return build()
             // A tab reaches to the next stop from wherever it starts, which is known only once what is before it is placed.
-            stands = stands + tabs.map { it to TAB }
+            val code = paragraph.isCode
+            val step = if (code) baseSize * CODE_LETTER * 4 else TAB
+            val origin = if (code) left else 0f
+            stands = stands + tabs.map { it to step }
             var shaped = build()
             for (tab in tabs) {
-                val x = shaped.getHorizontalPosition(tab, true) / UNITS + left
-                val stop = (kotlin.math.floor((x + 1f) / TAB) + 1) * TAB
-                if (kotlin.math.abs(stop - x - TAB) < 0.2f) continue
+                val x = shaped.getHorizontalPosition(tab, true) / UNITS + left - origin
+                val stop = (kotlin.math.floor((x + 1f) / step) + 1) * step
+                if (kotlin.math.abs(stop - x - step) < 0.2f) continue
                 stands = stands.map { if (it.first == tab) tab to stop - x else it }
                 shaped = build()
             }
@@ -201,14 +210,36 @@ internal class ParagraphShaping(private val shaper: Shaper) {
     /** Whole shaping pixels, so that the platform's own lines come out exactly as high as ours. */
     private fun snap(points: Float): Float = kotlin.math.ceil(points * UNITS - 0.01f) / UNITS
 
-    private fun runs(paragraph: Paragraph, base: CharFormat): List<Run> {
+    private fun runs(paragraph: Paragraph, base: CharFormat, code: CodeLine?): List<Run> {
         val runs = ArrayList<Run>(paragraph.spans.size * 2 + 1)
         fun add(start: Int, end: Int, own: CharFormat) {
             val look = base.with(own).let { if (it.font == null) it.copy(font = BuiltInStyles.DEFAULT_FONT) else it }
             runs += Run(start, end, if (look.link != null && own.color == null) look.copy(color = LINK_COLOR) else look, look.size ?: 11f)
         }
         if (paragraph.text.isEmpty()) add(0, 0, CharFormat.Plain) else paragraph.forEachRun { a, b, own -> add(a, b, own) }
-        return runs
+        return if (code == null) runs else colored(runs, paragraph, code)
+    }
+
+    /** The runs parted where the colour of the code changes. Text someone gave a colour keeps it. */
+    private fun colored(runs: List<Run>, paragraph: Paragraph, code: CodeLine): List<Run> {
+        val out = ArrayList<Run>(runs.size + 8)
+        var next = 0
+        /** The rest of the runs up to [end], in [color]. */
+        var at = 0
+        fun take(end: Int, color: Int?) {
+            while (at < end) {
+                val run = runs[next]
+                val stop = minOf(run.end, end)
+                val own = paragraph.formatAt(run.start)
+                val look = if (color == null || own.color != null || own.link != null) run.look else run.look.copy(color = color)
+                out += Run(at, stop, look, run.size)
+                at = stop
+                if (at == run.end) next++
+            }
+        }
+        code.language.scan(paragraph.text, code.state) { start, end, token -> take(start, null); take(end, CodeColors.of(token)) }
+        take(paragraph.text.length, null)
+        return if (out.isEmpty()) runs else out
     }
 
     /** The letters as shown: capitals where asked for, tabs as stand-ins. Always as many as stored. */

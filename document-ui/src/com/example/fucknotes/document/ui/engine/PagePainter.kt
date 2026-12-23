@@ -233,12 +233,21 @@ internal class PagePainter(private val set: Typesetter) {
         val shading = format.shading?.takeIf { it != NO_COLOR }
         val border = format.border?.takeIf { it.width > 0f }
         if (shading == null && border == null) return
+        val code = placed.code
+        val box = code?.let { codeBox(placed, it) }
         val indent = (format.indentStart ?: 0f) + minOf(format.firstLine ?: 0f, 0f)
-        val left = placed.x + indent - PAD
-        val right = placed.x + placed.layout.key.width - (format.indentEnd ?: 0f) + PAD
-        val top = placed.y - if (placed.joinsAbove) 0f else PAD_ABOVE
-        val bottom = placed.y + placed.height + if (placed.joinsBelow) placed.gapBelow else PAD_ABOVE
-        if (shading != null) drawRect(Color(if (night) nightBackground(shading) else shading), Offset(left, top), Size(right - left, bottom - top))
+        val left = box?.left ?: (placed.x + indent - PAD)
+        val right = box?.right ?: (placed.x + placed.layout.key.width - (format.indentEnd ?: 0f) + PAD)
+        val top = box?.top ?: (placed.y - if (placed.joinsAbove) 0f else PAD_ABOVE)
+        val bottom = box?.bottom ?: (placed.y + placed.height + if (placed.joinsBelow) placed.gapBelow else PAD_ABOVE)
+        if (shading != null && code != null) {
+            val fill = Color(if (night) nightBackground(shading) else shading)
+            val upper = CornerRadius(if (code.begins) CODE_CORNER else 0f)
+            val lower = CornerRadius(if (code.ends) CODE_CORNER else 0f)
+            // A little over the next line, which paints over it again: no seam shows between them.
+            val shape = RoundRect(left, top, right, bottom + if (code.ends) 0f else 0.5f, upper, upper, lower, lower)
+            drawPath(Path().apply { addRoundRect(shape) }, fill)
+        } else if (shading != null) drawRect(Color(if (night) nightBackground(shading) else shading), Offset(left, top), Size(right - left, bottom - top))
         if (border == null) return
         val ink = color(border.color, night)
         val half = border.width / 2
@@ -380,6 +389,16 @@ internal class PagePainter(private val set: Typesetter) {
     companion object {
         const val PAD = 6f
         const val PAD_ABOVE = 3f
+        const val CODE_CORNER = 6f
+
+        /** What a line of code draws of the box around its block. */
+        fun codeBox(placed: PlacedText, code: CodeEdges): Rect {
+            val format = placed.layout.format
+            val start = maxOf(format.indentStart ?: 0f, 0f)
+            val end = maxOf(format.indentEnd ?: 0f, 0f)
+            return Rect(placed.x + start - minOf(start, CodeEdges.SIDE), placed.y - code.above,
+                placed.x + placed.layout.key.width - end + minOf(end, CodeEdges.SIDE), placed.y + placed.height + if (code.ends) code.below else placed.gapBelow)
+        }
         const val CHECKED = 0xFF2F6FBF.toInt()
     }
 }

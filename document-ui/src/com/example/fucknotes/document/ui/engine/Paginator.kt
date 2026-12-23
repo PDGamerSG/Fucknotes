@@ -9,8 +9,10 @@ import com.example.fucknotes.document.PageBreakBlock
 import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.TableBlock
+import com.example.fucknotes.document.code.sameCode
 import com.example.fucknotes.document.edit.Container
 import com.example.fucknotes.document.edit.NO_COLOR
+import com.example.fucknotes.document.edit.isCode
 import com.example.fucknotes.document.edit.shown
 import kotlin.math.abs
 import kotlin.math.cos
@@ -84,10 +86,18 @@ internal class Paginator(private val set: Typesetter, private val document: Rich
                 line = 0
                 offset = 0f
             }
+            if (next != null) closeBox()
             // Notes too long for this page need another, even after the last word.
             if (next == null && foot.rest.isNotEmpty()) next = Cursor(blocks.size)
             val page = PageLayout(items, foot.placed(), foot.top)
             return page to next?.copy(notes = foot.rest)?.takeIf { it.block < blocks.size || it.notes.isNotEmpty() }
+        }
+
+        /** The page ends between two lines of code: the box on it ends with it. */
+        private fun closeBox() {
+            val last = items.lastOrNull() as? PlacedText ?: return
+            val code = last.code?.takeIf { !it.ends } ?: return
+            items[items.size - 1] = PlacedText(last.layout, last.from, last.to, last.x, last.y, last.joinsAbove, false, 0f, CodeEdges(code.above, CodeEdges.BELOW, code.begins, true))
         }
 
         /** Below the last block, and below a picture text flowed beside. */
@@ -96,6 +106,8 @@ internal class Paginator(private val set: Typesetter, private val document: Rich
         private fun text(i: Int, line: Int): Cursor? {
             var layout = layout(i)
             val format = layout.format
+            val own = blocks[i] as Paragraph
+            val code = own.isCode
             if (line == 0 && format.pageBreakBefore == true && (items.isNotEmpty())) return Cursor(i)
             val previous = (blocks.getOrNull(i - 1) as? Paragraph)?.takeIf { items.isNotEmpty() && line == 0 }
             val tight = previous != null && sameList(previous, blocks[i] as Paragraph)
@@ -106,15 +118,22 @@ internal class Paginator(private val set: Typesetter, private val document: Rich
                 else -> format.spaceBefore ?: 0f
             }
             val gap = (if (tight) 0f else after) + before
-            var from = y + gap
-            if (pictureBottom > from + EPSILON && line == 0) {
+            // A box around code begins here, or begins again on top of a page.
+            val opens = code && !(previous != null && sameCode(previous, own))
+            val above = if (!opens) 0f else if (line > 0 || i > 0 && sameCode(blocks[i - 1], own)) CodeEdges.AGAIN else CodeEdges.ABOVE
+            val below = if (code) CodeEdges.BELOW else 0f
+            val clear = if (opens && items.isNotEmpty()) maxOf(gap, CodeEdges.FROM_LINES * 2) else gap
+            var from = y + clear + above
+            if (code && line == 0) from = maxOf(from, pictureBottom + above)
+            else if (pictureBottom > from + EPSILON && line == 0) {
                 layout = layout(i, Beside(pictureStart, pictureEnd, pictureBottom - from))
                 // Too little room beside the picture: the words go under it.
                 if (layout.segments[0].width >= width - EPSILON) { from = maxOf(from, pictureBottom); layout = layout(i) }
             }
             if (line == 0 && format.keepWithNext == true && items.isNotEmpty() && !leadFits(i, from)) return Cursor(i)
             val count = layout.lineCount
-            val room = bottom - from + layout.tops[line]
+            // Every line of code leaves room for the end of its box, should the page end after it.
+            val room = bottom - from + layout.tops[line] - below
             var end = line
             val taken = foot.copy()
             while (end < count) {
@@ -143,11 +162,12 @@ internal class Paginator(private val set: Typesetter, private val document: Rich
             val follower = blocks.getOrNull(i + 1) as? Paragraph
             val joins = { other: Paragraph? -> other != null && (format.shading != null && format.shading != NO_COLOR || format.border != null) &&
                 document.shown(other).let { it.shading == format.shading && it.border == format.border && it.indentStart == format.indentStart && it.indentEnd == format.indentEnd } }
-            val joinsBelow = end == count && joins(follower)
+            val joinsBelow = end == count && if (code) follower != null && sameCode(own, follower) else joins(follower)
+            val edges = if (code) CodeEdges(above, if (joinsBelow) 0f else below, opens, !joinsBelow) else null
             val space = format.spaceAfter ?: 0f
-            items += PlacedText(layout, line, end, left, from, line > 0 || joins(previous), end < count || joinsBelow, if (joinsBelow) space + (document.shown(follower!!).spaceBefore ?: 0f) else 0f)
-            y = from + layout.tops[end] - layout.tops[line]
-            after = space
+            items += PlacedText(layout, line, end, left, from, line > 0 || joins(previous), end < count || joinsBelow, if (joinsBelow) space + (document.shown(follower!!).spaceBefore ?: 0f) else 0f, edges)
+            y = from + layout.tops[end] - layout.tops[line] + (edges?.below ?: 0f)
+            after = if (edges?.ends == true) maxOf(space, CodeEdges.GAP) else space
             return if (end < count) Cursor(i, end) else null
         }
 
@@ -168,6 +188,7 @@ internal class Paginator(private val set: Typesetter, private val document: Rich
                 val layout = layout(i)
                 if (i > first) height += layout.format.spaceBefore ?: 0f
                 if (layout.format.keepWithNext != true || i - first > 12) {
+                    if (block.isCode) height += CodeEdges.ABOVE + CodeEdges.BELOW
                     height += layout.tops[if (layout.lineCount <= 3) layout.lineCount else 2]
                     break
                 }

@@ -2,6 +2,7 @@ package com.example.fucknotes.document.ui.engine
 
 import com.example.fucknotes.document.ContentsBlock
 import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.code.CodeBook
 import com.example.fucknotes.document.edit.footnoteNumbers
 import com.example.fucknotes.document.edit.listNumbers
 import java.util.concurrent.atomic.AtomicInteger
@@ -14,6 +15,7 @@ import kotlin.concurrent.withLock
  */
 internal class LayoutEngine(val set: Typesetter) {
     private val lock = ReentrantLock()
+    private val code = CodeBook()
     /** Calls that must not wait. */
     private val urgent = AtomicInteger()
 
@@ -31,7 +33,7 @@ internal class LayoutEngine(val set: Typesetter) {
 
     private fun run(document: RichDocument, old: DocumentLayout?, stop: (Int) -> Boolean): DocumentLayout {
         set.prepare(document)
-        val numbering = Numbering(document.listNumbers(), document.footnoteNumbers()).let { fresh -> old?.numbering?.takeIf { it.sameAs(fresh) } ?: fresh }
+        val numbering = Numbering(document.listNumbers(), document.footnoteNumbers(), code.read(document)).let { fresh -> old?.numbering?.takeIf { it.sameAs(fresh) } ?: fresh }
         val headings = document.headings().let { fresh -> old?.headings?.takeIf { it == fresh } ?: fresh }
         val paginator = Paginator(set, document, numbering, headings)
         val pages = ArrayList<PageLayout>()

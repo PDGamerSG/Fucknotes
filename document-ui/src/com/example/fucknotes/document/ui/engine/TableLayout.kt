@@ -3,11 +3,13 @@ package com.example.fucknotes.document.ui.engine
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.TableBlock
 import com.example.fucknotes.document.VerticalAlign
+import com.example.fucknotes.document.code.sameCode
 import com.example.fucknotes.document.edit.GridEntry
 import com.example.fucknotes.document.edit.TableGrid
+import com.example.fucknotes.document.edit.isCode
 
 /** A paragraph of a cell, [y] from the top of the table. */
-internal class CellText(val layout: ParagraphLayout, val y: Float)
+internal class CellText(val layout: ParagraphLayout, val y: Float, val code: CodeEdges? = null)
 
 internal class CellLayout(val entry: GridEntry, val x: Float, val width: Float, val top: Float, val bottom: Float, val texts: List<CellText>)
 
@@ -49,10 +51,15 @@ internal fun Typesetter.layOutTable(document: RichDocument, table: TableBlock, n
     val drafts = grid.entries.map { entry ->
         val width = maxOf(columns[entry.right + 1] - columns[entry.column] - pad * 2, 6f)
         var y = 0f
-        val texts = entry.cell.blocks.map { p ->
+        val texts = entry.cell.blocks.mapIndexed { i, p ->
             val layout = paragraph(document, p, width, CELL, numbering)
-            y += layout.format.spaceBefore ?: 0f
-            CellText(layout, y).also { y += layout.height + (layout.format.spaceAfter ?: 0f) }
+            val code = if (!p.isCode) null else {
+                val begins = i == 0 || !sameCode(entry.cell.blocks[i - 1], p)
+                val ends = i == entry.cell.blocks.size - 1 || !sameCode(p, entry.cell.blocks[i + 1])
+                CodeEdges(if (begins) CodeEdges.IN_CELL else 0f, if (ends) CodeEdges.IN_CELL else 0f, begins, ends)
+            }
+            y += (layout.format.spaceBefore ?: 0f) + (code?.above ?: 0f) + if (code?.begins == true) CodeEdges.FROM_LINES else 0f
+            CellText(layout, y, code).also { y += layout.height + (code?.below ?: 0f) + (layout.format.spaceAfter ?: 0f) + if (code?.ends == true) CodeEdges.FROM_LINES else 0f }
         }
         Draft(entry, texts, y + table.borderWidth)
     }
@@ -71,7 +78,7 @@ internal fun Typesetter.layOutTable(document: RichDocument, table: TableBlock, n
             VerticalAlign.MIDDLE -> spare / 2
             VerticalAlign.BOTTOM -> spare
         }
-        CellLayout(d.entry, columns[d.entry.column], columns[d.entry.right + 1] - columns[d.entry.column], top, bottom, d.texts.map { CellText(it.layout, it.y + shift) })
+        CellLayout(d.entry, columns[d.entry.column], columns[d.entry.right + 1] - columns[d.entry.column], top, bottom, d.texts.map { CellText(it.layout, it.y + shift, it.code) })
     }
     return TableLayout(table, grid, numbering, columns, rows, cells)
 }

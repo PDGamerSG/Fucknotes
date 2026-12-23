@@ -36,7 +36,7 @@ class RandomEditsTest {
         return places.random(random)
     }
 
-    private fun EditState.step(random: Random): EditState = when (random.nextInt(48)) {
+    private fun EditState.step(random: Random): EditState = when (random.nextInt(56)) {
         in 0..5 -> copy(selection = DocSelection(randomPosition(random)), pending = null)
         in 6..11 -> copy(selection = DocSelection(randomPosition(random), randomPosition(random)), pending = null)
         12, 13 -> insertText(listOf("word ", "x", "a\nb\nc", "\uD83D\uDE00", "\"").random(random))
@@ -73,7 +73,13 @@ class RandomEditsTest {
         44 -> insertObject(CharFormat(equation = "x^2"))
         45 -> changeCase(Cases::title)
         46 -> toggleHeaderRow().evenColumns()
-        else -> type(listOf("- ", "1. a", "# ", "it's--so ").random(random))
+        47, 48 -> toggleCodeBlock()
+        49 -> setCodeLanguage(listOf(null, "kotlin", "sh", "nonsense").random(random))
+        50, 51 -> enterInCode()
+        52 -> indentCode(if (random.nextBoolean()) 1 else -1)
+        53 -> leaveCodeBlock()
+        54 -> selectCodeBlock() ?: this
+        else -> type(listOf("- ", "1. a", "# ", "it's--so ", "```").random(random))
     }
 
     @Test fun randomEditsKeepTheDocumentSound() {

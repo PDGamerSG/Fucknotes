@@ -3,6 +3,8 @@ package com.example.fucknotes.document
 /** The styles every document has. Names are stored in documents; do not rename them. */
 object BuiltInStyles {
     const val NORMAL = "Normal"
+    /** Paragraphs of it that follow each other are the lines of one block of code. */
+    const val CODE = "Code"
     const val DEFAULT_FONT = "Carlito"
 
     private const val HEADING = 0xFF0F4761.toInt()
@@ -31,8 +33,8 @@ object BuiltInStyles {
             paragraph = ParagraphFormat("Quote", align = Align.CENTER, spaceBefore = 8f, indentStart = 43f, indentEnd = 43f)),
         NamedStyle("Callout", paragraph = ParagraphFormat("Callout", shading = 0xFFEAF2FB.toInt(), indentStart = 10f, indentEnd = 10f,
             border = ParagraphBorder(0xFF2F6FBF.toInt(), 3f, start = true)), next = "Callout"),
-        NamedStyle("Code", char = CharFormat(font = "Cousine", size = 9.5f),
-            paragraph = ParagraphFormat("Code", spaceAfter = 0f, lineSpacing = 1.1f, shading = 0xFFF3F4F6.toInt(), indentStart = 8f, indentEnd = 8f), next = "Code"),
+        NamedStyle(CODE, char = CharFormat(font = "Cousine", size = 9.5f),
+            paragraph = ParagraphFormat(CODE, spaceAfter = 0f, lineSpacing = 1.25f, shading = 0xFFF3F4F6.toInt(), indentStart = 14f, indentEnd = 14f), next = CODE),
         NamedStyle("Caption", char = CharFormat(size = 9f, italic = true, color = MUTED),
             paragraph = ParagraphFormat("Caption", align = Align.CENTER, spaceAfter = 10f, lineSpacing = 1f)),
     )

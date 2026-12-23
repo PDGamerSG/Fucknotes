@@ -19,6 +19,8 @@ internal class DocxWriting(val document: RichDocument, val title: String) {
     val lists = DocxListWriter()
     val comments = DocxCommentMarks(document)
     val footnotes = ArrayList<List<Paragraph>>()
+    /** Bookmarks that carry the languages of code, by the paragraph each block begins with. */
+    val languages: Map<String, String> = DocxCodeMarks.of(document)
     /** Blocks that links lead to. */
     val places: Set<String> = collectPlaces()
     private var ids = 0
@@ -107,7 +109,7 @@ internal class DocxTextWriter(private val writing: DocxWriting, private val rela
         out.paragraphProperties(format.copy(list = null), style, item?.let(writing.lists::next).orEmpty())
         out.append("</w:pPr>")
 
-        val names = if (paragraph.id in writing.places) bookmarks + DocxWriting.bookmark(paragraph.id) else bookmarks
+        val names = bookmarks + listOfNotNull(DocxWriting.bookmark(paragraph.id).takeIf { paragraph.id in writing.places }, writing.languages[paragraph.id])
         val ids = names.map { name -> writing.nextId().also { out.append("<w:bookmarkStart w:id=\"$it\" w:name=\"$name\"/>") } }
         out.append(before)
         if (item?.kind == ListKind.CHECK) checkbox(out, item.checked)

@@ -20,15 +20,14 @@ fun EditState.autoformatted(typed: Char): EditState? {
     val at = document.locate(caret.block) ?: return null
     val paragraph = at.block as? Paragraph ?: return null
     val offset = caret.offset
-    if (offset == 0 || paragraph.text.getOrNull(offset - 1) != typed || paragraph.format.style == CODE) return null
+    if (offset == 0 || paragraph.text.getOrNull(offset - 1) != typed || paragraph.isCode) return null
     return when (typed) {
         ' ' -> startOfLine(at, paragraph, offset) ?: dashBetweenSpaces(at, paragraph, offset) ?: linked(at, paragraph, offset - 1)
+        '`' -> fence(at, paragraph, offset)
         '"', '\'' -> curlyQuote(at, paragraph, offset, typed)
         else -> if (typed.isLetterOrDigit()) dashBetweenLetters(at, paragraph, offset) else null
     }
 }
-
-private const val CODE = "Code"
 
 private fun EditState.startOfLine(at: Location, paragraph: Paragraph, offset: Int): EditState? {
     val mark = paragraph.text.substring(0, offset - 1)
@@ -100,7 +99,7 @@ fun EditState.autoformattedBeforeEnter(): EditState? {
     if (!selection.collapsed) return null
     val at = document.locate(caret.block) ?: return null
     val paragraph = at.block as? Paragraph ?: return null
-    if (paragraph.format.style == CODE || caret.offset != paragraph.text.length) return null
+    if (paragraph.isCode || caret.offset != paragraph.text.length) return null
     return linked(at, paragraph, caret.offset)
 }
 
@@ -108,7 +107,7 @@ fun EditState.autoformattedBeforeEnter(): EditState? {
 fun EditState.dashesToRule(): EditState? {
     val at = document.locate(caret.block) ?: return null
     val paragraph = at.block as? Paragraph ?: return null
-    if (at.container != Container.Body || paragraph.format.style == CODE || paragraph.text.length < 3 || caret.offset != paragraph.text.length) return null
+    if (at.container != Container.Body || paragraph.isCode || paragraph.text.length < 3 || caret.offset != paragraph.text.length) return null
     if (paragraph.text.any { it != '-' } && paragraph.text.any { it != '_' } && paragraph.text.any { it != '*' }) return null
     val below = Paragraph()
     return caretAt(replaceBlocks(Container.Body, at.index, at.index + 1, listOf(DividerBlock(), below)), below.id, 0)

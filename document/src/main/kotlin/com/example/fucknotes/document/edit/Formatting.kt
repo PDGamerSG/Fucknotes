@@ -1,6 +1,7 @@
 package com.example.fucknotes.document.edit
 
 import com.example.fucknotes.document.Align
+import com.example.fucknotes.document.BuiltInStyles
 import com.example.fucknotes.document.CharFormat
 import com.example.fucknotes.document.ImageBlock
 import com.example.fucknotes.document.NamedStyle
@@ -111,7 +112,8 @@ fun EditState.clearFormatting(): EditState {
  * most of the words have goes too; a few bold words stay bold, as in Word.
  */
 fun EditState.applyStyle(name: String): EditState = changeParagraphs { paragraph, _ ->
-    val format = ParagraphFormat(name, list = paragraph.format.list, pageBreakBefore = paragraph.format.pageBreakBefore)
+    val format = ParagraphFormat(name, list = paragraph.format.list, pageBreakBefore = paragraph.format.pageBreakBefore,
+        code = paragraph.format.code.takeIf { name == BuiltInStyles.CODE })
     val total = paragraph.text.length
     fun mostly(has: (CharFormat) -> Boolean) = paragraph.spans.filter { has(it.format) }.sumOf { it.end - it.start } * 2 > total
     val font = mostly { it.font != null }

@@ -3,6 +3,7 @@ package com.example.fucknotes.document.formats.docx
 import com.example.fucknotes.document.BuiltInStyles
 import com.example.fucknotes.document.CharFormat
 import com.example.fucknotes.document.NamedStyle
+import com.example.fucknotes.document.ParagraphBorder
 import com.example.fucknotes.document.ParagraphFormat
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.formats.escape
@@ -60,7 +61,11 @@ internal class DocxStyleSheet(private val document: RichDocument) {
         append("<w:style w:type=\"paragraph\"${if (known == null) " w:customStyle=\"1\"" else ""} w:styleId=\"$id\"><w:name w:val=\"${escape(known ?: style.name)}\"/>")
         append("<w:basedOn w:val=\"Normal\"/><w:next w:val=\"${names[style.next] ?: "Normal"}\"/><w:qFormat/><w:pPr>")
         val outline = if (style.outline in 1..9) "<w:outlineLvl w:val=\"${style.outline - 1}\"/>" else ""
-        paragraphProperties(style.paragraph, closing = outline)
+        val shading = style.paragraph.shading?.takeIf { it != 0 }
+        // Word pads a box only up to a border, so code gets one in the colour of the box. DocxStyles.plainCode takes it off again.
+        if (style.name == BuiltInStyles.CODE && shading != null && style.paragraph.border == null && style.paragraph.spaceAfter == 0f) {
+            paragraphProperties(style.paragraph.copy(border = ParagraphBorder(shading, 0.5f, top = true, bottom = true, start = true, end = true), spaceAfter = 10f), codeBox = true)
+        } else paragraphProperties(style.paragraph, closing = outline)
         append("</w:pPr><w:rPr>")
         runProperties(style.char)
         append("</w:rPr></w:style>")

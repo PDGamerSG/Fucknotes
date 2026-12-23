@@ -5,6 +5,7 @@ import com.example.fucknotes.document.PageSetup
 import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.TableBlock
+import com.example.fucknotes.document.code.withoutCodeColors
 import com.example.fucknotes.document.formats.ImportNotes
 import com.example.fucknotes.document.formats.ImportedDocument
 import com.example.fucknotes.document.formats.UnreadableFile
@@ -37,12 +38,13 @@ internal class DocxReader(private val zip: DocxPackage) {
         val header = marginText(before, "w:headerReference", "header", setup.differentFirstPage)
         val footer = marginText(before, "w:footerReference", "footer", setup.differentFirstPage)
         val footnotes = notes()
-        val document = context.resolveLinks(
+        val read = context.resolveLinks(
             RichDocument(
                 setup = setup, styles = context.styles.collect(), blocks = blocks.ifEmpty { listOf(Paragraph()) },
                 header = header, footer = footer, footnotes = footnotes, comments = context.comments.placedOnly(),
             ),
         )
+        val document = DocxCodeMarks.read(read, context.bookmarks).withoutCodeColors()
         for (comment in context.comments.lost()) notes.warn("A comment without a place in the text was left out: \"${comment.text.take(200)}\"")
         if (context.numbering.simplified) notes.warn("Some list numbers or bullets have a simpler form here.")
         if (zip.damaged) notes.warn("The file is damaged. What could be read of it is here.")

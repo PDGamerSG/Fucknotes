@@ -138,6 +138,12 @@ sealed interface DocumentCommand {
     data class ResolveComment(val id: String, val delete: Boolean = false) : DocumentCommand
     data object InsertPageBreak : DocumentCommand
     data object InsertDivider : DocumentCommand
+    /** Makes the selected paragraphs a block of code, or begins one at the caret; in code it takes the block away. */
+    data object ToggleCode : DocumentCommand
+    /** An id of `CodeLanguages`, or null to work it out from the code. [line] is a paragraph of the block, or else the caret's. */
+    data class SetCodeLanguage(val language: String?, val line: String? = null) : DocumentCommand
+    /** Copies a whole block as plain text. */
+    data class CopyCode(val line: String? = null) : DocumentCommand
     data object InsertContents : DocumentCommand
     data object InsertDate : DocumentCommand
     data class SetPage(val setup: PageSetup) : DocumentCommand

@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 import com.example.fucknotes.document.Align
 import com.example.fucknotes.document.ImageBlock
 import com.example.fucknotes.document.ImageWrap
+import com.example.fucknotes.document.BuiltInStyles
 import com.example.fucknotes.document.ui.DocumentCommand
 import com.example.fucknotes.document.ui.PageRequest
 import com.example.fucknotes.document.ui.TableEdit
@@ -38,6 +39,8 @@ internal fun insertTools(ui: EditorUi): List<Tool> = buildList {
     add(Tool("table", "Table", Glyphs.table, "Objects", 9, named = true, menuWidth = 260.dp, menu = { TableGrid() }))
     add(Tool("picture", "Picture", Glyphs.picture, "Objects", 9, named = true) { ui.host.pickImages { ui.run(it) } })
     if (photo != null) add(Tool("camera", "Camera", Glyphs.camera, "Objects", 8, named = true) { photo { ui.run(it) } })
+    add(Tool("code", "Code block", Glyphs.code, "Objects", 8, ui.keys("⌘⌥8", "Ctrl+Alt+8"), short = "Code", named = true,
+        selected = { ui.controller.selection.paragraph.style == BuiltInStyles.CODE }) { ui.run(DocumentCommand.ToggleCode) })
     add(Tool(LINK, "Link", Glyphs.link, "Text", 8, ui.keys("⌘K", "Ctrl+K"), named = true, selected = { ui.controller.selection.char.link != null },
         menuWidth = 320.dp, menu = { LinkForm() }))
     add(Tool(COMMENT, "Comment", Glyphs.commentAdd, "Text", 6, ui.keys("⌘⌥A", "Ctrl+Alt+M"), named = true, menuWidth = 300.dp, menu = { CommentForm() }))

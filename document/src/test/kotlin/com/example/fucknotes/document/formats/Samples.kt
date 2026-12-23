@@ -134,6 +134,7 @@ internal class RandomDocument(seed: Int, private val media: Map<String, ByteArra
             border = ParagraphBorder(color(), random.nextInt(2, 40) / 8f, random.nextBoolean(), random.nextBoolean(), start = true, end = random.nextBoolean()).maybe(6),
             list = item, pageBreakBefore = random.nextBoolean().maybe(4), keepWithNext = random.nextBoolean().maybe(4),
         )
+            .let { if (it.style == "Code") it.copy(code = listOf("kotlin", "bash", "text", "c++x").random(random).maybe(50)) else it }
         return text.build(format)
     }
 

@@ -10,6 +10,7 @@ import com.example.fucknotes.document.Paragraph
 import com.example.fucknotes.document.ParagraphFormat
 import com.example.fucknotes.document.RichDocument
 import com.example.fucknotes.document.TableBlock
+import com.example.fucknotes.document.code.CodeLine
 import com.example.fucknotes.document.edit.Container
 import com.example.fucknotes.document.edit.forEachParagraph
 import com.example.fucknotes.document.edit.listNumbers
@@ -19,9 +20,9 @@ import java.util.IdentityHashMap
 internal val CELL = Container.Cell(0, 0, 0)
 internal val NOTE = Container.Footnote("")
 
-/** What is counted over the whole document: list numbers by paragraph, note numbers by note. */
-internal class Numbering(val labels: Map<String, String>, val notes: Map<String, Int>) {
-    fun sameAs(other: Numbering) = labels == other.labels && notes == other.notes
+/** What a paragraph gets from the ones before it: list numbers by paragraph, note numbers by note, and how each line of code is read. */
+internal class Numbering(val labels: Map<String, String>, val notes: Map<String, Int>, val code: Map<String, CodeLine> = emptyMap()) {
+    fun sameAs(other: Numbering) = labels == other.labels && notes == other.notes && code == other.code
 }
 
 /** One heading a table of contents lists. */
@@ -68,7 +69,7 @@ internal class Typesetter(val shaper: Shaper) {
 
     fun paragraph(document: RichDocument, paragraph: Paragraph, width: Float, container: Container, numbering: Numbering,
                   beside: Beside? = null, fields: FieldValues = FieldValues(null, null)): ParagraphLayout {
-        val key = LayoutKey(width, container, numbering.labels[paragraph.id].takeIf { paragraph.format.list != null }, beside, marks(paragraph, numbering, fields))
+        val key = LayoutKey(width, container, numbering.labels[paragraph.id].takeIf { paragraph.format.list != null }, beside, marks(paragraph, numbering, fields), numbering.code[paragraph.id])
         paragraphs[paragraph]?.let { if (it.key == key) return it }
         shaped++
         return shaping.layOut(document, paragraph, key, numbering.notes, fields).also { paragraphs[paragraph] = it }

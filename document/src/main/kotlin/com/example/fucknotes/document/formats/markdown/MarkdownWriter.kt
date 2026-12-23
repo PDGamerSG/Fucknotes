@@ -37,7 +37,7 @@ internal class MarkdownWriter(private val document: RichDocument, private val pi
             if (block is Paragraph) {
                 var end = i + 1
                 val kind = kind(block)
-                if (kind != Kind.TEXT) while (end < blocks.size && (blocks[end] as? Paragraph)?.let(::kind) == kind) end++
+                if (kind != Kind.TEXT) while (end < blocks.size && (blocks[end] as? Paragraph)?.let { kind(it) == kind && it.format.code == block.format.code } == true) end++
                 @Suppress("UNCHECKED_CAST")
                 group(kind, blocks.subList(i, end) as List<Paragraph>)
                 i = end
@@ -74,7 +74,7 @@ internal class MarkdownWriter(private val document: RichDocument, private val pi
                 val lines = paragraphs.flatMap { it.text.replace(CharFormat.OBJECT.toString(), "").split('\n') }
                 // The fence must be longer than any inside.
                 val fence = "`".repeat(maxOf(3, lines.maxOf { line -> line.trimStart().takeWhile { it == '`' }.length + 1 }))
-                out.append(fence).append('\n').append(lines.joinToString("\n")).append('\n').append(fence).append("\n\n")
+                out.append(fence).append(paragraphs[0].format.code.orEmpty()).append('\n').append(lines.joinToString("\n")).append('\n').append(fence).append("\n\n")
             }
             Kind.QUOTE -> quoted(paragraphs)
             Kind.CALLOUT -> { out.append("> [!NOTE]\n"); quoted(paragraphs) }

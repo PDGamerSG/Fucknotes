@@ -19,11 +19,34 @@ internal sealed interface Placed {
     val height: Float
 }
 
+/**
+ * The part of a box around code that one paragraph draws: the room above and below its lines, and
+ * whether the box begins or ends there with its round corners.
+ */
+internal class CodeEdges(val above: Float, val below: Float, val begins: Boolean, val ends: Boolean) {
+    companion object {
+        /** Room at the sides, within the indents of the text. */
+        const val SIDE = 14f
+        /** The first line has the name of the language above it. */
+        const val ABOVE = 18f
+        const val BELOW = 12f
+        /** On top of a page the box goes on to. */
+        const val AGAIN = 8f
+        const val IN_CELL = 6f
+        /** Between the box and the lines of a table it is in or under. */
+        const val FROM_LINES = 4f
+        /** Between the box and the text after it. */
+        const val GAP = 10f
+    }
+}
+
 /** Lines `[from, to)` of a paragraph; [y] is the top of line [from]. */
 internal class PlacedText(
     val layout: ParagraphLayout, val from: Int, val to: Int, override val x: Float, override val y: Float,
     /** Shading and borders run on into the paragraph above or below when it has the same. */
     val joinsAbove: Boolean = false, val joinsBelow: Boolean = false, val gapBelow: Float = 0f,
+    /** Set for a line of code: the box around the block it is in. */
+    val code: CodeEdges? = null,
 ) : Placed {
     override val block: Paragraph get() = layout.paragraph
     override val height: Float get() = layout.tops[to] - layout.tops[from]
@@ -60,7 +83,8 @@ internal class PlacedTable(val layout: TableLayout, val from: Float, val to: Flo
         var last = first
         while (last < t.layout.lineCount && t.y + (tops[last] + tops[last + 1]) / 2 < bottom) last++
         if (first == last) return null
-        return PlacedText(t.layout, first, last, x + cell.x + layout.table.cellPadding, origin + t.y + tops[first])
+        val edges = t.code?.let { CodeEdges(if (first == 0) it.above else 0f, if (last == t.layout.lineCount) it.below else 0f, first == 0 && it.begins, last == t.layout.lineCount && it.ends) }
+        return PlacedText(t.layout, first, last, x + cell.x + layout.table.cellPadding, origin + t.y + tops[first], joinsBelow = edges?.ends == false, code = edges)
     }
 }
 

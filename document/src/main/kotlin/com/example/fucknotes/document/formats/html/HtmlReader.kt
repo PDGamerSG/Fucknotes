@@ -1,5 +1,7 @@
 package com.example.fucknotes.document.formats.html
 
+import com.example.fucknotes.document.code.withoutCodeColors
+import com.example.fucknotes.document.code.CodeLanguages
 import com.example.fucknotes.document.Align
 import com.example.fucknotes.document.Block
 import com.example.fucknotes.document.BuiltInStyles
@@ -53,6 +55,10 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
         val list: HtmlList? = null,
         val item: ListItem? = null,
         val pre: Boolean = false,
+        /** A listing from elsewhere: its colours were made for another background, and ours are worked out. */
+        val listing: Boolean = false,
+        /** The language a container of code names. */
+        val language: String? = null,
         /** Text in a table stands closer than text on the page. */
         val cell: Boolean = false,
     )
@@ -76,7 +82,7 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
         flush()
         val blocks = foldCaptions(out)
         blocks.lastOrNull()?.let { last -> waiting.forEach { anchors.getOrPut(it) { last.id } } }
-        val document = RichDocument(blocks = blocks.map(::linked).ifEmpty { listOf(Paragraph()) }, footnotes = footnotes)
+        val document = RichDocument(blocks = blocks.map(::linked).ifEmpty { listOf(Paragraph()) }, footnotes = footnotes).withoutCodeColors()
         val shown = blocks.mapNotNullTo(HashSet()) { (it as? ImageBlock)?.sha256 }
         return ImportedDocument(document, notes.media.filterKeys { it in shown }, title, notes.warnings)
     }
@@ -161,7 +167,12 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
         val outer = here
         val name = styleName(node, style)
         var format = blockFormat(node, style, outer.format, name)
-        var place = outer.copy(format = format, pre = outer.pre || node.tag == "pre" || style["white-space"].orEmpty().startsWith("pre"))
+        val language = languageOf(node) ?: outer.language
+        val ours = node.attr("data-style") == BuiltInStyles.CODE
+        if (ours && node.tag == "pre") format = ParagraphFormat(BuiltInStyles.CODE)
+        if (format.style == BuiltInStyles.CODE) format = format.copy(code = if (ours) CodeLanguages.stored(node.attr("data-code")) else language ?: format.code)
+        if (node.tag == "pre") lineStart = true
+        var place = outer.copy(format = format, language = language, listing = !ours && (outer.listing || node.tag == "pre"), pre = outer.pre || node.tag == "pre" || style["white-space"].orEmpty().startsWith("pre"))
         wordItem(node, style)?.let { item ->
             // Word writes the indent of its lists as margins; the level says it already.
             format = format.copy(indentStart = null, firstLine = null)
@@ -174,6 +185,13 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
         flush()
         here = outer
         if (breaks(style, "after")) add(PageBreakBlock())
+    }
+
+    /** As highlighters write it: `class="language-kotlin"` on the listing, around it, or on the `<code>` in it. */
+    private fun languageOf(node: HtmlNode): String? {
+        fun of(n: HtmlNode) = n.classes.firstNotNullOfOrNull { LANGUAGE_CLASS.find(it)?.groupValues?.get(1) } ?: n.attr("data-language") ?: n.attr("data-lang")
+        val word = of(node) ?: if (node.tag != "pre") null else node.attr("lang") ?: node.children.firstOrNull { it.tag == "code" }?.let(::of)
+        return CodeLanguages.stored(word)
     }
 
     private fun breaks(style: Map<String, String>, side: String): Boolean =
@@ -339,8 +357,13 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
     }
 
     /** Every line of a listing is a paragraph, as the Code style has it. */
+    /** Right behind `<pre>`: a line end there belongs to the page and not to the text. */
+    private var lineStart = false
+
     private fun writePre(run: String, look: CharFormat) {
-        val lines = run.replace("\r\n", "\n").replace('\r', '\n').replace(CharFormat.OBJECT.toString(), "").split('\n')
+        val all = run.replace("\r\n", "\n").replace('\r', '\n')
+        val lines = (if (lineStart) all.removePrefix("\n") else all).replace(CharFormat.OBJECT.toString(), "").split('\n')
+        if (run.isNotEmpty()) lineStart = false
         lines.forEachIndexed { i, line ->
             if (i > 0) { sawLine = true; preLine = true; flush() }
             text.append(line.replace('\u00A0', ' '), look)
@@ -401,7 +424,7 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
         var at = 0
         for (span in raw.spans + Span(raw.text.length, raw.text.length, CharFormat.Plain)) {
             if (span.start > at) rest.append(words.substring(at, span.start), CharFormat.Plain)
-            rest.append(words.substring(span.start, span.end), HtmlLook.needed(span.format, base))
+            rest.append(words.substring(span.start, span.end), HtmlLook.needed(if (here.listing) CharFormat(link = span.format.link, footnote = span.format.footnote) else span.format, base))
             at = span.end
         }
         add(rest.build(needed(format)))
@@ -612,6 +635,7 @@ internal class HtmlReader(html: String, private val resource: (String) -> ByteAr
         val CONTAINERS = setOf("#root", "html", "body", "div", "blockquote", "section", "article", "header", "footer", "main", "aside", "nav", "figure", "dl", "form", "fieldset", "center", "details")
         val SKIPPED = setOf("style", "title", "meta", "link", "base", "svg", "canvas", "video", "audio", "button", "select", "wbr", "colgroup", "col", "map", "xml")
         val UNSAFE = listOf("javascript:", "vbscript:", "data:")
+        val LANGUAGE_CLASS = Regex("^(?:language|lang|highlight-source|brush)[-:](.+)$")
         val LINE_STYLES = setOf("solid", "double", "dashed", "dotted", "groove", "ridge", "inset", "outset", "windowtext")
         val WORD_CLASSES = mapOf("MsoTitle" to "Title", "MsoSubtitle" to "Subtitle", "MsoQuote" to "Quote", "MsoCaption" to "Caption", "MsoNoSpacing" to "No Spacing")
         val MARKERS = mapOf(

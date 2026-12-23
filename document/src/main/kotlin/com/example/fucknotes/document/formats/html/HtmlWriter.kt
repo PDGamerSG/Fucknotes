@@ -27,6 +27,7 @@ import com.example.fucknotes.document.formats.docx.hex
 import com.example.fucknotes.document.formats.escape
 import com.example.fucknotes.document.formats.runs
 import com.example.fucknotes.document.formats.shownMarker
+import com.example.fucknotes.document.code.sameCode
 import com.example.fucknotes.document.resolved
 import java.util.Base64
 
@@ -61,11 +62,17 @@ internal class HtmlWriter(private val document: RichDocument, private val media:
 
     private fun blocks(blocks: List<Block>) {
         val lists = OpenLists()
-        for (block in blocks) {
-            if (block is Paragraph && block.format.list != null) { lists.item(block); continue }
+        /** The first block behind one of code that is written. */
+        var next = 0
+        blocks.forEachIndexed { i, block ->
+            if (i < next) return@forEachIndexed
+            if (block is Paragraph && block.format.list != null) { lists.item(block); return@forEachIndexed }
             lists.close()
             when (block) {
-                is Paragraph -> paragraph(block)
+                is Paragraph -> {
+                    val code = listing(blocks, i)
+                    if (code.isEmpty()) paragraph(block) else { listing(code); next = i + code.size }
+                }
                 is ImageBlock -> picture(block)
                 is TableBlock -> table(block)
                 is DividerBlock -> out.append("<hr${anchor(block.id)} style=\"border:none;border-top:${points(block.thickness)} solid #${hex(block.color)};margin:6pt 0\">\n")
@@ -89,10 +96,45 @@ internal class HtmlWriter(private val document: RichDocument, private val media:
         val tag = tag(name)
         out.append("<$tag${anchor(p.id)}")
         if (name != BuiltInStyles.NORMAL && tag == "p") out.append(" data-style=\"${escape(name)}\"")
+        if (name == BuiltInStyles.CODE) out.append(language(p))
         out.append(" style=\"").append(look(p, item = false)).append("\">")
         text(p)
         out.append("</$tag>\n")
     }
+
+    /**
+     * The block of code beginning at [from], if `<pre>` can hold it: editors that know code take only
+     * that for a block. Lines with a format or a name of their own are written like other paragraphs.
+     */
+    private fun listing(blocks: List<Block>, from: Int): List<Paragraph> {
+        val first = blocks[from]
+        val lines = blocks.subList(from, blocks.size).takeWhile { sameCode(first, it) }.map { it as Paragraph }
+        val plain = ParagraphFormat(BuiltInStyles.CODE, code = lines.firstOrNull()?.format?.code)
+        return if (lines.all { it.format == plain && '\n' !in it.text && it.id !in places }) lines else emptyList()
+    }
+
+    private fun listing(lines: List<Paragraph>) {
+        val format = document.resolved(lines[0])
+        out.append("<pre data-style=\"${BuiltInStyles.CODE}\"").append(language(lines[0]))
+        out.append(" style=\"margin:0 0 10pt;padding:10pt 14pt;border-radius:6pt;white-space:pre-wrap;line-height:${number((format.lineSpacing ?: 1f) * 1.2f)}")
+        format.shading?.takeIf { it != 0 }?.let { out.append(";background-color:#${hex(it)}") }
+        out.append(';').append(css(document.baseChar(lines[0]))).append("\"><code style=\"font-family:inherit\">")
+        // A reader drops a line end right behind the tag, and one that ends the last line.
+        if (lines.first().text.isEmpty()) out.append('\n')
+        listed = true
+        lines.forEachIndexed { i, line ->
+            if (i > 0) out.append('\n')
+            if (line.text.isNotEmpty()) text(line)
+        }
+        listed = false
+        if (lines.last().text.isEmpty()) out.append('\n')
+        out.append("</code></pre>\n")
+    }
+
+    /** Inside `<pre>`, where spaces and tabs stay as they are. */
+    private var listed = false
+
+    private fun language(p: Paragraph) = p.format.code?.let { " data-code=\"${escape(it)}\"" }.orEmpty()
 
     private fun look(p: Paragraph, item: Boolean): String = buildString {
         val format = document.resolved(p)
@@ -185,6 +227,7 @@ internal class HtmlWriter(private val document: RichDocument, private val media:
 
     /** Spaces that a page would fold into one are written hard. */
     private fun characters(text: String, first: Boolean, last: Boolean) {
+        if (listed) { out.append(escape(text)); return }
         val plain = StringBuilder()
         fun flush() { out.append(escape(plain)); plain.setLength(0) }
         for (i in text.indices) {

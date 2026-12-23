@@ -1,6 +1,7 @@
 package com.example.fucknotes.document.formats
 
 import com.example.fucknotes.document.RichDocument
+import com.example.fucknotes.document.code.withCodeColors
 import com.example.fucknotes.document.formats.docx.DocxPackage
 import com.example.fucknotes.document.formats.docx.DocxReader
 import com.example.fucknotes.document.formats.docx.DocxWriter
@@ -35,5 +36,5 @@ object Docx {
     fun write(
         document: RichDocument, title: String, author: String, media: (sha256: String) -> ByteArray?, out: OutputStream,
         pages: Map<String, Int> = emptyMap(),
-    ) = DocxWriter(document, title, author, media, pages).write(out)
+    ) = DocxWriter(document.withCodeColors(), title, author, media, pages).write(out)
 }

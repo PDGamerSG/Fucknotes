@@ -105,6 +105,9 @@ internal class DocxStyles(root: XmlNode?, private val formats: DocxFormats) {
         val paragraph = own.fold(ParagraphFormat()) { all, node ->
             all.with(formats.paragraph(node.child("w:pPr")) { char.size ?: normal.char.size!! })
         }
+        if (name == BuiltInStyles.CODE && contextual && paragraph.isCodeBox()) {
+            return StatedStyle(name, char, paragraph.copy(style = name, border = null, spaceAfter = 0f), numId, level, false, 0, inlined = false)
+        }
         val apart = own.size == chain.size && defaultParagraph != null
         return StatedStyle(
             name,
@@ -115,6 +118,9 @@ internal class DocxStyles(root: XmlNode?, private val formats: DocxFormats) {
             inlined = name == BuiltInStyles.NORMAL,
         )
     }
+
+    /** The border [DocxStyleSheet] puts around code to give it padding: all sides, in the colour of the box. */
+    private fun ParagraphFormat.isCodeBox() = border?.let { it.top && it.bottom && it.start && it.end && it.color == shading } == true
 
     fun character(id: String?): CharFormat {
         if (id == null) return CharFormat.Plain

@@ -55,6 +55,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun BoxScope.FloatingTools(editing: Editing, pointer: PointerWork) {
     if (pointer.bar) TouchBar(editing, pointer)
+    CodeTools(editing, pointer)
     editing.offer?.let { PasteChip(editing, it) }
     ContextMenu(editing, pointer)
 }
@@ -171,6 +172,7 @@ private fun contextTools(editing: Editing): List<Tool> = buildList {
     }
     if (selection.char.link == null) add(Tool("Link", group = true) { editing.askForLink() })
     add(Tool("Comment", enabled = some) { editing.ask(PageRequest.Comment) })
+    command(if (editing.inCode) "Code to text" else "Code block", DocumentCommand.ToggleCode)
     if (selection.table != null) {
         command("Insert row above", DocumentCommand.EditTable(TableEdit.ROW_ABOVE), group = true)
         command("Insert row below", DocumentCommand.EditTable(TableEdit.ROW_BELOW))

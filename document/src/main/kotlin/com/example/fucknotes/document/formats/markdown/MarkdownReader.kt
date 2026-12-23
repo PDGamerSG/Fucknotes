@@ -1,5 +1,7 @@
 package com.example.fucknotes.document.formats.markdown
 
+import com.example.fucknotes.document.code.CodeLanguages
+import com.example.fucknotes.document.BuiltInStyles
 import com.example.fucknotes.document.Align
 import com.example.fucknotes.document.Block
 import com.example.fucknotes.document.CharFormat
@@ -248,13 +250,13 @@ internal class MarkdownReader(text: String, private val resource: (String) -> By
             if (fenceOf(line)?.startsWith(mark) == true && line.trim().all { it == mark[0] }) break
             code += cut(line, indent)
         }
-        if (info == "math") equation(code.joinToString(" ").trim(), place) else code(code, place)
+        if (info == "math") equation(code.joinToString(" ").trim(), place) else code(code, place, CodeLanguages.stored(info.takeWhile { !it.isWhitespace() && it !in "{,:" }))
         return i
     }
 
     /** One paragraph for each line, as the Code style has it. */
-    private fun code(code: List<String>, place: Place) {
-        for (line in code.ifEmpty { listOf("") }) add(TextBuilder().apply { append(line.replace(CharFormat.OBJECT.toString(), ""), CharFormat.Plain) }.build(format(place, "Code")))
+    private fun code(code: List<String>, place: Place, language: String? = null) {
+        for (line in code.ifEmpty { listOf("") }) add(TextBuilder().apply { append(line.replace(CharFormat.OBJECT.toString(), ""), CharFormat.Plain) }.build(format(place, BuiltInStyles.CODE).copy(code = language)))
     }
 
     private fun formula(lines: List<String>, from: Int, place: Place): Int {

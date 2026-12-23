@@ -127,6 +127,7 @@ fun EditState.deleteBackward(byWord: Boolean = false): EditState {
     if (!selection.collapsed) return deleteSelection()
     val at = document.locate(caret.block) ?: return this
     val paragraph = at.block as? Paragraph ?: return selectBlock(at.block)
+    if (!byWord || caret.offset == 0) deleteBackwardInCode(at, paragraph)?.let { return it }
     if (caret.offset > 0) {
         val from = if (byWord) previousWord(paragraph.text, caret.offset) else previousCharacter(paragraph.text, caret.offset)
         return deleteRange(DocPosition(paragraph.id, from), caret)

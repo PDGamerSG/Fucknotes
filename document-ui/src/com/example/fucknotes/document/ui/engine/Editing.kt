@@ -60,6 +60,14 @@ import com.example.fucknotes.document.edit.fitTableToPage
 import com.example.fucknotes.document.edit.footnoteNumbers
 import com.example.fucknotes.document.edit.forEachParagraph
 import com.example.fucknotes.document.edit.format
+import com.example.fucknotes.document.edit.codeBlock
+import com.example.fucknotes.document.edit.enterInCode
+import com.example.fucknotes.document.edit.inCode
+import com.example.fucknotes.document.edit.indentCode
+import com.example.fucknotes.document.edit.leaveCodeBlock
+import com.example.fucknotes.document.edit.selectCodeBlock
+import com.example.fucknotes.document.edit.setCodeLanguage
+import com.example.fucknotes.document.edit.toggleCodeBlock
 import com.example.fucknotes.document.edit.formatAt
 import com.example.fucknotes.document.edit.formatParagraph
 import com.example.fucknotes.document.edit.indent
@@ -480,9 +488,20 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
 
     fun enter() {
         if (readOnly) return
+        if (inCode) return commit(state.enterInCode())
         state.dashesToRule()?.let { commit(it); return }
         state.autoformattedBeforeEnter()?.let { commit(it) }
         commit(state.splitParagraph())
+    }
+
+    val inCode: Boolean by derivedStateOf { state.inCode() }
+
+    /** Goes on writing below the block of code; false when the caret is in none. */
+    fun leaveCode(): Boolean {
+        if (readOnly || !inCode) return false
+        val next = state.leaveCodeBlock()
+        if (next.document === document) select(next) else commit(next)
+        return true
     }
 
     fun erase(forward: Boolean, byWord: Boolean = false) {
@@ -501,8 +520,10 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
 
     override fun perform(command: DocumentCommand) {
         when (command) {
-            DocumentCommand.SelectAll -> return select(state.selectAll(), reveal = false)
+            // In code the block comes first; the same again takes the whole document.
+            DocumentCommand.SelectAll -> return select(state.selectCodeBlock() ?: state.selectAll(), reveal = false)
             DocumentCommand.Copy -> return copy()
+            is DocumentCommand.CopyCode -> return copyCode(command.line ?: state.caret.block)
             is DocumentCommand.Find -> return find(command)
             is DocumentCommand.FindNext -> return findNext(command.backwards)
             else -> if (readOnly) return
@@ -544,7 +565,7 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
             is DocumentCommand.SetShading -> commit(s.setShading(command.color))
             is DocumentCommand.ToggleList -> commit(s.toggleList(command.kind, command.marker))
             is DocumentCommand.SetList -> commit(s.setList(command.item))
-            is DocumentCommand.Indent -> commit(s.indent(command.by))
+            is DocumentCommand.Indent -> commit(if (s.inCode()) s.indentCode(command.by) else s.indent(command.by))
             is DocumentCommand.SortParagraphs -> commit(s.sort(command.descending))
 
             is DocumentCommand.InsertTable -> commit(s.insertTable(command.rows, command.columns))
@@ -559,6 +580,8 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
             is DocumentCommand.ResolveComment -> commit(s.resolveComment(command.id, command.delete))
             DocumentCommand.InsertPageBreak -> commit(s.insertBlock(PageBreakBlock()))
             DocumentCommand.InsertDivider -> commit(s.insertBlock(DividerBlock()))
+            DocumentCommand.ToggleCode -> commit(s.toggleCodeBlock())
+            is DocumentCommand.SetCodeLanguage -> commit(s.setCodeLanguage(command.language, command.line ?: s.caret.block))
             DocumentCommand.InsertContents -> commit(s.insertBlock(ContentsBlock()))
             DocumentCommand.InsertDate -> commit(s.insertText(java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(java.util.Date())))
             is DocumentCommand.SetPage -> commit(s.copy(document = s.document.copy(setup = command.setup)))
@@ -645,10 +668,16 @@ internal class Editing(initial: RichDocument, val host: DocumentHost, resolver: 
         scope.launch { host.writeClipboard(content) }
     }
 
+    private fun copyCode(line: String) {
+        val text = document.codeBlock(line)?.text ?: return
+        scope.launch { host.writeClipboard(ClipboardContent(text)) }
+    }
+
     private fun pasteClipboard(plain: Boolean) {
         scope.launch {
             val content = host.readClipboard() ?: return@launch
-            if (plain) { if (content.text.isNotEmpty()) commit(state.insertText(content.text)); return@launch }
+            // Code is letters and nothing else, whatever they looked like where they come from.
+            if (plain || inCode && content.text.isNotEmpty()) { if (content.text.isNotEmpty()) commit(state.insertText(content.text)); return@launch }
             val own = content.document?.let { runCatching { DocumentCodec.decode(it) }.getOrNull() }
             val html = if (own == null) content.html?.let { imported(it) } else null
             val source = own ?: html?.takeIf { it.plainText().isNotBlank() || it.blocks.any { b -> b !is Paragraph } }

@@ -66,12 +66,14 @@ private fun StringBuilder.shading(color: Int) {
  */
 internal fun StringBuilder.paragraphProperties(
     format: ParagraphFormat, styleId: String? = null, numbering: String = "", tabs: String = "", closing: String = "",
+    /** The box around a block of code: borders as far from the text as its padding, and space only around the block. */
+    codeBox: Boolean = false,
 ): StringBuilder {
     styleId?.let { append("<w:pStyle w:val=\"").append(it).append("\"/>") }
     format.keepWithNext?.let { append(if (it) "<w:keepNext/>" else "<w:keepNext w:val=\"0\"/>") }
     format.pageBreakBefore?.let { append(if (it) "<w:pageBreakBefore/>" else "<w:pageBreakBefore w:val=\"0\"/>") }
     append(numbering)
-    format.border?.let(::borders)
+    format.border?.let { borders(it, codeBox) }
     format.shading?.let(::shading)
     append(tabs)
     if (format.spaceBefore != null || format.spaceAfter != null || format.lineSpacing != null) {
@@ -88,6 +90,7 @@ internal fun StringBuilder.paragraphProperties(
         format.firstLine?.let { if (it < 0f) append(" w:hanging=\"").append(twips(-it)).append('"') else append(" w:firstLine=\"").append(twips(it)).append('"') }
         append("/>")
     }
+    if (codeBox) append("<w:contextualSpacing/>")
     format.align?.let { append("<w:jc w:val=\"").append(justification(it)).append("\"/>") }
     append(closing)
     return this
@@ -100,7 +103,9 @@ internal fun justification(align: Align): String = when (align) {
     Align.JUSTIFY -> "both"
 }
 
-private fun StringBuilder.borders(border: ParagraphBorder) {
+private fun StringBuilder.borders(border: ParagraphBorder, wide: Boolean) {
+    val upright = if (wide) 10 else 1
+    val sideways = if (wide) 14 else 4
     val line = "w:val=\"single\" w:sz=\"${eighths(border.width)}\" w:color=\"${hex(border.color)}\""
     append("<w:pBdr>")
     fun side(name: String, on: Boolean, space: Int) {
@@ -108,7 +113,7 @@ private fun StringBuilder.borders(border: ParagraphBorder) {
         if (on) append(line).append(" w:space=\"").append(space).append('"') else append("w:val=\"nil\"")
         append("/>")
     }
-    side("top", border.top, 1); side("left", border.start, 4); side("bottom", border.bottom, 1); side("right", border.end, 4)
+    side("top", border.top, upright); side("left", border.start, sideways); side("bottom", border.bottom, upright); side("right", border.end, sideways)
     append("</w:pBdr>")
 }
 

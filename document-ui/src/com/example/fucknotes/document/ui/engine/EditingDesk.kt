@@ -146,9 +146,12 @@ private fun HiddenField(editing: Editing, field: TypingField, focus: FocusReques
             }
         }.alpha(0f).focusRequester(focus).onFocusChanged { field.focus(it.isFocused); onFocus(it.isFocused) }.clearAndSetSemantics {},
         readOnly = editing.readOnly, textStyle = TextStyle(fontSize = size), onTextLayout = { text = it },
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+        keyboardOptions = if (editing.inCode) CODE_KEYS else WORD_KEYS)
 }
 private const val FIELD_WIDTH = 20_000
+private val WORD_KEYS = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+/** Nothing may be put right in code. */
+private val CODE_KEYS = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
 
 /** The pages in sight. Each draws into a layer of its own, so scrolling moves them without drawing them again. */
 @Composable

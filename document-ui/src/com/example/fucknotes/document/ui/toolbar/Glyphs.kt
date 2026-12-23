@@ -83,6 +83,7 @@ internal object Glyphs {
     val comment by icon("comment", "M3 4H17V13.5H9.8L6.3 16.8V13.5H3Z")
     val commentAdd by icon("commentAdd", "M3 4H17V13.5H9.8L6.3 16.8V13.5H3ZM10 6.5V11M7.75 8.75H12.25")
     val pageBreak by icon("pageBreak", "M5 7V3H15V7M5 13V17H15V13M2.5 10H4.5M7.2 10H9.2M11.8 10H13.8M16.2 10H17.5")
+    val code by icon("code", "M7 6L3 10L7 14M13 6L17 10L13 14M11.3 4.5L8.7 15.5")
     val divider by icon("divider", "M3 10H17M6 5.5H14M6 14.5H14")
     val contents by icon("contents", "M3 5H12.5M5.5 10H12.5M5.5 15H12.5", dots = "M16.2 5h.01M16.2 10h.01M16.2 15h.01")
     val date by icon("date", "M3 5H17V16.5H3ZM3 8.8H17M6.7 3V6.5M13.3 3V6.5", dots = "M7 12.6h.01M10 12.6h.01")
